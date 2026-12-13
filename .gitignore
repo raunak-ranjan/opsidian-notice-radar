@@ -17,10 +17,12 @@ dist-ssr/
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
 .venv/
 venv/
 
 # AWS build artifacts & credentials
+.aws/
 .aws-sam/
 samconfig.toml
 .serverless/

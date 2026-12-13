@@ -1,19 +1,26 @@
-# Notice Radar
+# NOTICE RADAR
 
-An intelligent campus notice management platform built by team **OPSIDIAN** for **AWS CodeQuest**. Notice Radar extracts key information from college circulars, identifies deadlines, categorises announcements, and detects changes across revised notice versions.
+### An intelligent campus notice management platform by OPSIDIAN
 
-## Team — OPSIDIAN
+**Turn campus announcements into intelligent student actions.**
 
-- **Raunak Ranjan**
-- **Aditya Pathak**
-- **Srijan Shrivastava**
+Notice Radar helps college students stay informed by bringing scattered campus announcements into one central platform. It extracts important information, tracks deadlines, categorises notices and identifies changes in previously published announcements.
 
-## Tech Stack
+## The Problem
 
-- **Frontend:** React, Vite, JavaScript, Tailwind CSS, Lucide Icons
-- **Planned Backend / Cloud Architecture (Not Yet Connected):** Python 3.12, AWS S3, AWS Lambda, Amazon API Gateway, Amazon DynamoDB
+Important college announcements are often scattered across WhatsApp groups, college websites, emails and PDF documents. Students can miss registrations, examination updates and other important deadlines.
 
-## Current Scope (Local Demo Mode)
+## Our Solution
+
+Notice Radar aims to simplify campus communication through:
+
+- **Smart Notice Extraction:** Extract important information from uploaded notices.
+- **Deadline Intelligence:** Identify important dates and upcoming deadlines.
+- **Notice Categorisation:** Organise announcements by category and relevance.
+- **Personalised Dashboard:** Display relevant announcements to students.
+- **Change Detection:** Identify changes in previously published notices.
+
+## Current Frontend Scope (Local Demo Mode)
 
 The current repository implements the responsive dark SaaS frontend dashboard:
 - **Dashboard:** Demonstration KPI cards, upcoming deadlines tracker, revision alerts, and recent notices feed.
@@ -34,3 +41,43 @@ To create a production build:
 ```bash
 npm run build
 ```
+
+## Technology Stack
+
+| Component | Technology |
+|---|---|
+| Frontend | React, Vite, Lucide Icons |
+| Styling | Tailwind CSS |
+| Backend | Python 3.12 (planned) |
+| Cloud Platform | Amazon Web Services |
+| API | Amazon API Gateway |
+| Compute | AWS Lambda |
+| Database | Amazon DynamoDB |
+| Document Storage | Amazon S3 |
+| Document Processing | Amazon Textract (planned) |
+
+## Architecture
+
+React Frontend → API Gateway → AWS Lambda → DynamoDB / Amazon S3
+
+## Team
+
+**OPSIDIAN**
+
+- Raunak Ranjan
+- Aditya Pathak
+- Srijan Shrivastava
+
+## Project Status
+
+Currently under development as part of AWS CodeQuest.
+
+## Security
+
+- No credentials or secret keys are stored in this repository.
+- Environment files are excluded through `.gitignore`.
+- AWS permissions will follow the principle of least privilege.
+
+## License
+
+MIT License
