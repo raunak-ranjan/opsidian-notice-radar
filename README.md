@@ -43,8 +43,8 @@ React Frontend → API Gateway → AWS Lambda → DynamoDB / Amazon S3
 **OPSIDIAN**
 
 - Raunak Ranjan
-- Pathak
-- Srijan
+- Aditya Pathak
+- Srijan Shrivastava
 
 ## Project Status
 
