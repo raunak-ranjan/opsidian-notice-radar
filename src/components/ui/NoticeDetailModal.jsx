@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   X,
   CalendarClock,
@@ -5,12 +6,14 @@ import {
   FileText,
   GitCompareArrows,
   CheckCircle2,
+  History,
 } from 'lucide-react';
 import {
   formatDateTime,
   getCategoryStyles,
   getUrgencyMeta,
 } from '../../utils/noticeHelpers';
+import { fetchNoticeVersions } from '../../api/noticesApi';
 
 function ProvenanceTag({ source }) {
   if (!source) return null;
@@ -43,9 +46,47 @@ function ProvenanceTag({ source }) {
 }
 
 export default function NoticeDetailModal({ notice, onClose }) {
+  const [versionHistory, setVersionHistory] = useState(null);
+  const [selectedVersionNum, setSelectedVersionNum] = useState(null);
+
+  useEffect(() => {
+    if (!notice || notice.isDemo) {
+      return;
+    }
+
+    let cancelled = false;
+    fetchNoticeVersions(notice.id)
+      .then((data) => {
+        if (cancelled) return;
+        setVersionHistory(data);
+        setSelectedVersionNum(data.currentVersion);
+      })
+      .catch(() => {
+        // Fallback to notice.changes / notice.extractedText if versions endpoint fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [notice]);
+
   if (!notice) return null;
 
+  const activeHistory =
+    !notice.isDemo && versionHistory?.noticeId === notice.id
+      ? versionHistory
+      : null;
+
   const urgencyMeta = getUrgencyMeta(notice.deadline);
+  const displayedChanges =
+    activeHistory?.changes?.length > 0
+      ? activeHistory.changes
+      : notice.changes || [];
+
+  const activeVersionObj =
+    activeHistory?.versions?.find((v) => v.version === selectedVersionNum) ||
+    activeHistory?.versions?.[0] ||
+    null;
 
   return (
     <div
@@ -164,8 +205,124 @@ export default function NoticeDetailModal({ notice, onClose }) {
           </div>
         )}
 
-        {/* Original Extracted Text (when processed by PyMuPDF) */}
-        {notice.extractedText && (
+        {/* Change Diff Section */}
+        {(notice.changeDetected || displayedChanges.length > 0) && (
+          <div className="mt-6 rounded-xl border border-[#F97316]/30 bg-[#F97316]/5 p-4">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-[#F97316]">
+              <span className="flex items-center gap-2">
+                <GitCompareArrows className="h-4 w-4" />
+                <span>Detected Changes</span>
+              </span>
+              {notice.changeSummary && (
+                <span className="font-normal normal-case text-orange-200/90">
+                  {notice.changeSummary}
+                </span>
+              )}
+            </div>
+
+            {displayedChanges.length > 0 && (
+              <div className="mt-3 space-y-3">
+                {displayedChanges.map((diff, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-medium text-zinc-200">
+                        {diff.field}
+                        {diff.fromVersion && diff.toVersion
+                          ? ` (v${diff.fromVersion} → v${diff.toVersion})`
+                          : ''}
+                      </p>
+                      {diff.confidence && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            diff.confidence === 'uncertain'
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-300'
+                          }`}
+                        >
+                          {diff.confidence === 'uncertain'
+                            ? 'Uncertain'
+                            : 'High Confidence'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="rounded-md bg-red-500/10 px-2.5 py-1.5 text-red-300">
+                        <span className="block text-[10px] uppercase tracking-wider text-red-400">
+                          Previous
+                        </span>
+                        {diff.previous}
+                      </div>
+                      <div className="rounded-md bg-emerald-500/10 px-2.5 py-1.5 text-emerald-300">
+                        <span className="block text-[10px] uppercase tracking-wider text-emerald-400">
+                          Updated
+                        </span>
+                        {diff.updated}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Version History Section (for backend-persisted notices) */}
+        {activeHistory?.versions?.length > 0 && (
+          <div className="mt-6 rounded-xl border border-[#27272A] bg-[#09090B] p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+              <History className="h-4 w-4 text-[#8B5CF6]" />
+              <span>
+                Version History ({activeHistory.versions.length}{' '}
+                {activeHistory.versions.length === 1 ? 'version' : 'versions'})
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {activeHistory.versions.map((ver) => {
+                const isSelected = ver.version === (selectedVersionNum ?? activeHistory.currentVersion);
+                const isCurrent = ver.version === activeHistory.currentVersion;
+                return (
+                  <button
+                    key={ver.version}
+                    type="button"
+                    onClick={() => setSelectedVersionNum(ver.version)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      isSelected
+                        ? 'border-[#8B5CF6] bg-[#8B5CF6]/20 text-white'
+                        : 'border-[#27272A] bg-[#18181B] text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+                    }`}
+                  >
+                    v{ver.version}
+                    {isCurrent ? ' (Current)' : ''}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeVersionObj && (
+              <div className="mt-3 space-y-2 border-t border-[#27272A] pt-3 text-xs text-zinc-400">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Source:{' '}
+                    <span className="font-mono text-zinc-200">
+                      {activeVersionObj.sourceFile}
+                    </span>
+                  </span>
+                  <span>Uploaded: {formatDateTime(activeVersionObj.publishedAt)}</span>
+                </div>
+                <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[#27272A] bg-[#18181B] p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                  {activeVersionObj.extractedText}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Fallback Original Extracted Text for notices without fetched versionHistory */}
+        {!activeHistory?.versions?.length && notice.extractedText && (
           <div className="mt-5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
               Original Extracted PDF Text
@@ -173,40 +330,6 @@ export default function NoticeDetailModal({ notice, onClose }) {
             <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 font-mono text-xs leading-relaxed text-zinc-300">
               {notice.extractedText}
             </pre>
-          </div>
-        )}
-
-        {/* Change Diff Section */}
-        {notice.changeDetected && notice.changes?.length > 0 && (
-          <div className="mt-6 rounded-xl border border-[#F97316]/30 bg-[#F97316]/5 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F97316]">
-              <GitCompareArrows className="h-4 w-4" />
-              <span>Detected Changes vs Previous Version</span>
-            </div>
-            <div className="mt-3 space-y-3">
-              {notice.changes.map((diff, idx) => (
-                <div
-                  key={idx}
-                  className="rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs"
-                >
-                  <p className="font-medium text-zinc-200">{diff.field}</p>
-                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <div className="rounded-md bg-red-500/10 px-2.5 py-1.5 text-red-300">
-                      <span className="block text-[10px] uppercase tracking-wider text-red-400">
-                        Previous
-                      </span>
-                      {diff.previous}
-                    </div>
-                    <div className="rounded-md bg-emerald-500/10 px-2.5 py-1.5 text-emerald-300">
-                      <span className="block text-[10px] uppercase tracking-wider text-emerald-400">
-                        Updated
-                      </span>
-                      {diff.updated}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
         )}
       </div>

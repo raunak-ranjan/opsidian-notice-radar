@@ -29,11 +29,15 @@ export default function App() {
     };
   }, []);
 
-  const handleAddNotice = (newNotice) => {
-    setNotices((prev) => [newNotice, ...prev]);
+  const handleUpsertNotice = (savedNotice) => {
+    setNotices((prev) => {
+      const remaining = prev.filter((n) => n.id !== savedNotice.id);
+      return [savedNotice, ...remaining];
+    });
   };
 
   const changedCount = notices.filter((n) => n.changeDetected).length;
+  const backendNotices = notices.filter((n) => !n.isDemo);
 
   return (
     <AppShell
@@ -59,7 +63,8 @@ export default function App() {
 
       {activePage === 'upload' && (
         <UploadNoticePage
-          onAddNotice={handleAddNotice}
+          existingNotices={backendNotices}
+          onAddNotice={handleUpsertNotice}
           onNavigate={setActivePage}
         />
       )}

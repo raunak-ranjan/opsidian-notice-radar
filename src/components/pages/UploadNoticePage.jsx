@@ -7,9 +7,10 @@ import {
   X,
   Info,
   Loader2,
+  GitCompareArrows,
 } from 'lucide-react';
 import { NOTICE_CATEGORIES } from '../../data/mockNotices';
-import { uploadNoticePdf } from '../../api/noticesApi';
+import { confirmNoticeMatch, uploadNoticePdf } from '../../api/noticesApi';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -38,7 +39,11 @@ function validatePdfFile(file) {
   return null;
 }
 
-export default function UploadNoticePage({ onAddNotice, onNavigate }) {
+export default function UploadNoticePage({
+  existingNotices = [],
+  onAddNotice,
+  onNavigate,
+}) {
   const fileInputRef = useRef(null);
 
   const [selectedFile, setSelectedFile] = useState(null);
@@ -48,14 +53,17 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
   const [title, setTitle] = useState('');
   const [department, setDepartment] = useState('');
   const [category, setCategory] = useState('');
+  const [revisionMode, setRevisionMode] = useState('auto');
 
   const [isUploading, setIsUploading] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [uploadedNotice, setUploadedNotice] = useState(null);
+  const [pendingMatch, setPendingMatch] = useState(null);
 
   const handleFileSelection = (file) => {
     setSubmitError('');
     setUploadedNotice(null);
+    setPendingMatch(null);
     const error = validatePdfFile(file);
     if (error) {
       setSelectedFile(null);
@@ -75,10 +83,22 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
     }
   };
 
+  const resetForm = () => {
+    setSelectedFile(null);
+    setTitle('');
+    setDepartment('');
+    setCategory('');
+    setRevisionMode('auto');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitError('');
     setUploadedNotice(null);
+    setPendingMatch(null);
 
     if (!selectedFile) {
       setFileError('Please attach a PDF notice file (.pdf) to analyze.');
@@ -87,29 +107,54 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
 
     setIsUploading(true);
     try {
-      const processed = await uploadNoticePdf({
+      const targetNoticeId =
+        revisionMode !== 'auto' && revisionMode !== 'new' ? revisionMode : null;
+      const matchAction = revisionMode === 'new' ? 'new' : 'auto';
+
+      const result = await uploadNoticePdf({
         file: selectedFile,
         title,
         department,
         category,
+        targetNoticeId,
+        matchAction,
       });
 
-      onAddNotice(processed);
-      setUploadedNotice(processed);
-
-      setSelectedFile(null);
-      setTitle('');
-      setDepartment('');
-      setCategory('');
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+      if (result.status === 'confirmation_required') {
+        setPendingMatch(result);
+        return;
       }
+
+      onAddNotice(result);
+      setUploadedNotice(result);
+      resetForm();
     } catch (err) {
       const message =
         err?.message === 'Failed to fetch'
           ? 'Could not reach the local Python backend on port 8000. Start Uvicorn and try again.'
           : err?.message || 'Failed to process PDF notice.';
       setSubmitError(message);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleConfirmMatch = async (action, targetNoticeId) => {
+    if (!pendingMatch) return;
+    setIsUploading(true);
+    setSubmitError('');
+    try {
+      const saved = await confirmNoticeMatch({
+        pendingId: pendingMatch.pendingId,
+        action,
+        targetNoticeId,
+      });
+      setPendingMatch(null);
+      onAddNotice(saved);
+      setUploadedNotice(saved);
+      resetForm();
+    } catch (err) {
+      setSubmitError(err?.message || 'Failed to confirm match.');
     } finally {
       setIsUploading(false);
     }
@@ -123,17 +168,73 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#8B5CF6]" />
           <div>
             <p className="font-semibold text-white">
-              Real PDF Intelligence Engine (Local Python + PyMuPDF + SQLite)
+              Real PDF Intelligence & Change Detection Engine
             </p>
             <p className="mt-1 text-zinc-300">
               Upload a text-based PDF (max 5 MB). The FastAPI backend extracts text
-              via PyMuPDF, identifies title, department, category, deadlines, and
-              student actions, stores the notice in SQLite, and updates Dashboard
-              and All Notices immediately.
+              via PyMuPDF, checks for revisions of existing notices without
+              overwriting history, detects deadline/schedule/instruction changes, and
+              persists versions in SQLite.
             </p>
           </div>
         </div>
       </div>
+
+      {/* Uncertain Match Confirmation Prompt */}
+      {pendingMatch && (
+        <div className="space-y-4 rounded-2xl border border-[#F97316]/40 bg-[#F97316]/10 p-5 text-xs">
+          <div className="flex items-start gap-3">
+            <GitCompareArrows className="mt-0.5 h-5 w-5 shrink-0 text-[#F97316]" />
+            <div>
+              <p className="text-sm font-semibold text-white">
+                Possible Revision Match Detected
+              </p>
+              <p className="mt-1 text-zinc-300">{pendingMatch.message}</p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingMatch.candidates.map((cand) => (
+              <div
+                key={cand.noticeId}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#27272A] bg-[#09090B] p-3.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-white">
+                    {cand.title}{' '}
+                    <span className="font-mono text-zinc-400">
+                      ({cand.noticeId} · v{cand.version})
+                    </span>
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-400">
+                    Match confidence: {Math.round(cand.score * 100)}% —{' '}
+                    {cand.reasons.join(' · ')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isUploading}
+                  onClick={() => handleConfirmMatch('merge', cand.noticeId)}
+                  className="rounded-lg bg-[#F97316] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-orange-500 disabled:opacity-60"
+                >
+                  Merge as v{cand.version + 1}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-end border-t border-[#F97316]/25 pt-3">
+            <button
+              type="button"
+              disabled={isUploading}
+              onClick={() => handleConfirmMatch('create_new', null)}
+              className="rounded-lg border border-[#27272A] bg-[#18181B] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white disabled:opacity-60"
+            >
+              No, Save as Separate New Notice
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Success Banner */}
       {uploadedNotice && (
@@ -142,7 +243,8 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
             <div className="flex items-center gap-2.5">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>
-                Processed <strong className="font-mono">{uploadedNotice.id}</strong>:{' '}
+                Saved <strong className="font-mono">{uploadedNotice.id}</strong> (v
+                {uploadedNotice.version}):{' '}
                 <strong className="text-white">{uploadedNotice.title}</strong>
               </span>
             </div>
@@ -154,6 +256,12 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
               View in All Notices
             </button>
           </div>
+          {uploadedNotice.changeDetected && uploadedNotice.changeSummary && (
+            <p className="rounded-lg bg-black/30 px-3 py-2 text-orange-200">
+              <strong className="text-[#F97316]">Change Summary: </strong>
+              {uploadedNotice.changeSummary}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2 text-[11px] text-emerald-300/90">
             <span className="rounded-md bg-black/30 px-2 py-0.5">
               Category: {uploadedNotice.category} ({uploadedNotice.provenance?.category})
@@ -162,7 +270,7 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
               Deadline Status: {uploadedNotice.deadlineStatus}
             </span>
             <span className="rounded-md bg-black/30 px-2 py-0.5">
-              Pages: {uploadedNotice.pageCount}
+              Version: v{uploadedNotice.version}
             </span>
           </div>
         </div>
@@ -257,8 +365,36 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
           )}
         </div>
 
-        {/* Optional Overrides */}
+        {/* Versioning & Optional Overrides */}
         <div className="space-y-4 border-t border-[#27272A] pt-4">
+          <div>
+            <label
+              htmlFor="revision-mode"
+              className="block text-xs font-medium text-zinc-300"
+            >
+              Revision Matching Mode
+            </label>
+            <select
+              id="revision-mode"
+              disabled={isUploading}
+              value={revisionMode}
+              onChange={(e) => setRevisionMode(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white focus:border-[#8B5CF6] focus:outline-none disabled:opacity-60"
+            >
+              <option value="auto" className="bg-[#18181B]">
+                Auto-detect revision match (asks if uncertain)
+              </option>
+              <option value="new" className="bg-[#18181B]">
+                Always save as a new standalone notice
+              </option>
+              {existingNotices.map((n) => (
+                <option key={n.id} value={n.id} className="bg-[#18181B]">
+                  Revise: {n.id} — {n.title} (v{n.version})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <p className="text-xs text-zinc-400">
             Optional Overrides — leave blank to let the PDF analyzer extract or infer them automatically.
           </p>
