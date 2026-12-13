@@ -20,16 +20,37 @@ Notice Radar aims to simplify campus communication through:
 - **Personalised Dashboard:** Display relevant announcements to students.
 - **Change Detection:** Identify changes in previously published notices.
 
-## Current Frontend Scope (Local Demo Mode)
+## Current Implementation (Milestone 2: Real PDF Intelligence Engine)
 
-The current repository implements the responsive dark SaaS frontend dashboard:
-- **Dashboard:** Demonstration KPI cards, upcoming deadlines tracker, revision alerts, and recent notices feed.
-- **All Notices:** Searchable and filterable notice directory (by category, deadline urgency, and change-detection status) with a detail modal for extracted metadata and version diffs.
-- **Upload Notice:** Client-side file validation (PDF, PNG, JPG, TXT up to 5 MB) that adds notices to shared React state in browser memory for immediate preview.
+- **Frontend (React + Vite + Tailwind CSS):**
+  - **Dashboard:** KPI cards, upcoming deadlines tracker, revision alerts, and recent notices feed.
+  - **All Notices:** Searchable and filterable notice directory (by category, deadline urgency, and change-detection status) with a detail modal showing field provenance (`Extracted` vs `Inferred` vs `User Override`) and the original extracted PDF text.
+  - **Upload Notice:** Uploads text-based PDFs (max 5 MB) to the local FastAPI backend, displays loading/error states, and immediately updates Dashboard and All Notices.
+- **Local Python Backend (`backend/` — FastAPI + PyMuPDF + SQLite):**
+  - `POST /api/notices/upload`: Validates PDFs (max 5 MB, rejects empty/corrupt/non-PDFs and scanned PDFs without selectable text), extracts text via PyMuPDF, analyzes title, department, category, deadlines (`upcoming`, `urgent`, `expired`, `missing_or_uncertain`), and student actions, and persists to SQLite.
+  - `GET /api/notices`, `GET /api/notices/{notice_id}`, `DELETE /api/notices/{notice_id}`, and `GET /api/health`.
 
-> **Note:** Sample notices and statistics are clearly labeled as demonstration data. Local Demo Mode does not make AWS API calls or store credentials.
+> **Note:** Preloaded sample notices remain clearly labeled as demonstration data. AWS services are currently paused; no AWS API calls or credentials are stored in this repository.
 
 ## Local Setup
+
+### 1. Backend (FastAPI + SQLite)
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+Run backend tests:
+
+```powershell
+pytest
+```
+
+### 2. Frontend (React + Vite)
 
 ```bash
 npm install
@@ -48,17 +69,15 @@ npm run build
 |---|---|
 | Frontend | React, Vite, Lucide Icons |
 | Styling | Tailwind CSS |
-| Backend | Python 3.12 (planned) |
-| Cloud Platform | Amazon Web Services |
-| API | Amazon API Gateway |
-| Compute | AWS Lambda |
-| Database | Amazon DynamoDB |
-| Document Storage | Amazon S3 |
-| Document Processing | Amazon Textract (planned) |
+| Local Backend | Python 3.11.9, FastAPI, Uvicorn, Pydantic |
+| PDF Extraction | PyMuPDF (`fitz`) |
+| Local Database | SQLite |
+| Planned Cloud Architecture | AWS S3, AWS Lambda, API Gateway, DynamoDB, Textract |
 
 ## Architecture
 
-React Frontend → API Gateway → AWS Lambda → DynamoDB / Amazon S3
+- **Current Local Engine:** React Frontend (Vite `/api` proxy) → FastAPI + PyMuPDF → SQLite
+- **Planned Cloud Architecture:** React Frontend → API Gateway → AWS Lambda → DynamoDB / Amazon S3
 
 ## Team
 

@@ -1,15 +1,33 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { INITIAL_NOTICES } from './data/mockNotices';
+import { fetchNotices } from './api/noticesApi';
 import AppShell from './components/layout/AppShell';
 import DashboardPage from './components/pages/DashboardPage';
 import AllNoticesPage from './components/pages/AllNoticesPage';
 import UploadNoticePage from './components/pages/UploadNoticePage';
 import NoticeDetailModal from './components/ui/NoticeDetailModal';
 
+const DEMO_NOTICES = INITIAL_NOTICES.map((n) => ({ ...n, isDemo: true }));
+
 export default function App() {
   const [activePage, setActivePage] = useState('dashboard');
-  const [notices, setNotices] = useState(INITIAL_NOTICES);
+  const [notices, setNotices] = useState(DEMO_NOTICES);
   const [selectedNotice, setSelectedNotice] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchNotices()
+      .then((backendNotices) => {
+        if (cancelled) return;
+        setNotices([...backendNotices, ...DEMO_NOTICES]);
+      })
+      .catch(() => {
+        // Keep demonstration notices available if local backend is not started yet
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleAddNotice = (newNotice) => {
     setNotices((prev) => [newNotice, ...prev]);

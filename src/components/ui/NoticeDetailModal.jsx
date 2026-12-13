@@ -12,6 +12,36 @@ import {
   getUrgencyMeta,
 } from '../../utils/noticeHelpers';
 
+function ProvenanceTag({ source }) {
+  if (!source) return null;
+  const labels = {
+    extracted: {
+      text: 'Extracted',
+      cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+    },
+    inferred: {
+      text: 'Inferred',
+      cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    },
+    user_override: {
+      text: 'User Override',
+      cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+    },
+    not_found: {
+      text: 'Uncertain / Not Found',
+      cls: 'bg-zinc-800 text-zinc-400 border-[#27272A]',
+    },
+  };
+  const cfg = labels[source] || labels.not_found;
+  return (
+    <span
+      className={`ml-1.5 inline-flex items-center rounded border px-1.5 py-0.2 text-[10px] font-medium ${cfg.cls}`}
+    >
+      {cfg.text}
+    </span>
+  );
+}
+
 export default function NoticeDetailModal({ notice, onClose }) {
   if (!notice) return null;
 
@@ -39,6 +69,7 @@ export default function NoticeDetailModal({ notice, onClose }) {
             >
               {notice.category}
             </span>
+            <ProvenanceTag source={notice.provenance?.category} />
             <span className="font-mono text-xs text-zinc-400">
               {notice.id} · v{notice.version}
             </span>
@@ -65,6 +96,7 @@ export default function NoticeDetailModal({ notice, onClose }) {
           className="mt-4 text-xl font-semibold leading-snug text-white"
         >
           {notice.title}
+          <ProvenanceTag source={notice.provenance?.title} />
         </h2>
 
         {/* Meta Grid */}
@@ -72,6 +104,7 @@ export default function NoticeDetailModal({ notice, onClose }) {
           <div>
             <p className="text-[11px] uppercase tracking-wider text-zinc-500">
               Department
+              <ProvenanceTag source={notice.provenance?.department} />
             </p>
             <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-zinc-200">
               <Building2 className="h-3.5 w-3.5 text-[#8B5CF6]" />
@@ -80,11 +113,14 @@ export default function NoticeDetailModal({ notice, onClose }) {
           </div>
           <div>
             <p className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Extracted Deadline
+              Deadline
+              <ProvenanceTag source={notice.provenance?.deadline} />
             </p>
             <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-zinc-200">
               <CalendarClock className="h-3.5 w-3.5 text-[#F97316]" />
-              {formatDateTime(notice.deadline)} ({urgencyMeta.label})
+              {notice.deadline
+                ? `${formatDateTime(notice.deadline)} (${urgencyMeta.label})`
+                : 'Missing or uncertain'}
             </p>
           </div>
           <div>
@@ -101,18 +137,18 @@ export default function NoticeDetailModal({ notice, onClose }) {
         {/* Summary */}
         <div className="mt-5">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Extracted Summary
+            Summary
           </h3>
           <p className="mt-2 text-sm leading-relaxed text-zinc-300">
             {notice.summary}
           </p>
         </div>
 
-        {/* Key Points */}
+        {/* Key Points / Required Student Actions */}
         {notice.keyPoints?.length > 0 && (
           <div className="mt-5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Key Action Items
+              Required Student Actions & Key Points
             </h3>
             <ul className="mt-2 space-y-2">
               {notice.keyPoints.map((point, index) => (
@@ -125,6 +161,18 @@ export default function NoticeDetailModal({ notice, onClose }) {
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {/* Original Extracted Text (when processed by PyMuPDF) */}
+        {notice.extractedText && (
+          <div className="mt-5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Original Extracted PDF Text
+            </h3>
+            <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 font-mono text-xs leading-relaxed text-zinc-300">
+              {notice.extractedText}
+            </pre>
           </div>
         )}
 

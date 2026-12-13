@@ -6,33 +6,28 @@ import {
   CheckCircle2,
   X,
   Info,
+  Loader2,
 } from 'lucide-react';
 import { NOTICE_CATEGORIES } from '../../data/mockNotices';
-import { isValidDate } from '../../utils/noticeHelpers';
+import { uploadNoticePdf } from '../../api/noticesApi';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
-const ALLOWED_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'txt'];
-const ALLOWED_MIME_TYPES = [
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'text/plain',
-];
 
-function validateFile(file) {
-  if (!file) return 'Please select a notice file to stage.';
+function validatePdfFile(file) {
+  if (!file) return 'Please select a PDF notice file.';
 
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
-  const hasValidExt = ALLOWED_EXTENSIONS.includes(ext);
   const hasValidMime =
-    file.type === '' ? hasValidExt : ALLOWED_MIME_TYPES.includes(file.type);
+    file.type === '' ||
+    file.type === 'application/pdf' ||
+    file.type === 'application/x-pdf';
 
-  if (!hasValidExt || !hasValidMime) {
-    return `Unsupported file type "${file.name}". Allowed formats: PDF, PNG, JPG, and TXT.`;
+  if (ext !== 'pdf' || !hasValidMime) {
+    return `Unsupported file "${file.name}". Only PDF files (.pdf) are supported in this version.`;
   }
 
   if (file.size === 0) {
-    return 'The selected file is empty (0 bytes). Please choose a valid file.';
+    return 'The selected PDF file is empty (0 bytes). Please choose a valid PDF.';
   }
 
   if (file.size > MAX_FILE_SIZE_BYTES) {
@@ -52,15 +47,16 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
 
   const [title, setTitle] = useState('');
   const [department, setDepartment] = useState('');
-  const [category, setCategory] = useState('Academics');
-  const [deadline, setDeadline] = useState('');
-  const [summary, setSummary] = useState('');
+  const [category, setCategory] = useState('');
 
-  const [formError, setFormError] = useState('');
-  const [submittedNoticeId, setSubmittedNoticeId] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [uploadedNotice, setUploadedNotice] = useState(null);
 
   const handleFileSelection = (file) => {
-    const error = validateFile(file);
+    setSubmitError('');
+    setUploadedNotice(null);
+    const error = validatePdfFile(file);
     if (error) {
       setSelectedFile(null);
       setFileError(error);
@@ -79,109 +75,96 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setFormError('');
-    setSubmittedNoticeId('');
+    setSubmitError('');
+    setUploadedNotice(null);
 
     if (!selectedFile) {
-      setFileError('Please attach a PDF, PNG, JPG, or TXT notice file.');
+      setFileError('Please attach a PDF notice file (.pdf) to analyze.');
       return;
     }
 
-    const trimmedTitle = title.trim();
-    const trimmedDept = department.trim();
+    setIsUploading(true);
+    try {
+      const processed = await uploadNoticePdf({
+        file: selectedFile,
+        title,
+        department,
+        category,
+      });
 
-    if (!trimmedTitle) {
-      setFormError('Notice title is required.');
-      return;
-    }
-    if (!trimmedDept) {
-      setFormError('Issuing department is required.');
-      return;
-    }
-    if (deadline && !isValidDate(deadline)) {
-      setFormError('Please provide a valid deadline date.');
-      return;
-    }
+      onAddNotice(processed);
+      setUploadedNotice(processed);
 
-    const newId = `NR-2026-${Math.floor(105 + Math.random() * 890)}`;
-    const newNotice = {
-      id: newId,
-      title: trimmedTitle,
-      category,
-      department: trimmedDept,
-      publishedAt: new Date().toISOString(),
-      deadline: deadline ? new Date(`${deadline}T17:00:00`).toISOString() : null,
-      urgency: 'medium',
-      version: 1,
-      changeDetected: false,
-      changeSummary: null,
-      changes: [],
-      summary:
-        summary.trim() ||
-        `Locally staged circular from ${selectedFile.name} (${(
-          selectedFile.size / 1024
-        ).toFixed(1)} KB).`,
-      keyPoints: [
-        `Source document: ${selectedFile.name}`,
-        'Added via Local Demo Mode (browser memory only)',
-      ],
-      sourceFile: selectedFile.name,
-    };
-
-    onAddNotice(newNotice);
-    setSubmittedNoticeId(newId);
-
-    // Reset form
-    setSelectedFile(null);
-    setTitle('');
-    setDepartment('');
-    setCategory('Academics');
-    setDeadline('');
-    setSummary('');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+      setSelectedFile(null);
+      setTitle('');
+      setDepartment('');
+      setCategory('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    } catch (err) {
+      const message =
+        err?.message === 'Failed to fetch'
+          ? 'Could not reach the local Python backend on port 8000. Start Uvicorn and try again.'
+          : err?.message || 'Failed to process PDF notice.';
+      setSubmitError(message);
+    } finally {
+      setIsUploading(false);
     }
   };
 
   return (
     <div className="animate-fade-in mx-auto max-w-3xl space-y-6">
-      {/* Local Demo Mode Notice */}
+      {/* Backend Intelligence Engine Banner */}
       <div className="rounded-2xl border border-[#8B5CF6]/30 bg-[#8B5CF6]/10 p-4 text-xs leading-relaxed text-zinc-200">
         <div className="flex items-start gap-3">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#8B5CF6]" />
           <div>
             <p className="font-semibold text-white">
-              Local Demo Mode (Frontend State Only)
+              Real PDF Intelligence Engine (Local Python + PyMuPDF + SQLite)
             </p>
             <p className="mt-1 text-zinc-300">
-              Submitting this form validates your file locally and adds the notice to
-              shared React state so it appears immediately in Dashboard and All Notices.
-              Backend AWS S3, Lambda, API Gateway, and DynamoDB integration is not
-              connected yet.
+              Upload a text-based PDF (max 5 MB). The FastAPI backend extracts text
+              via PyMuPDF, identifies title, department, category, deadlines, and
+              student actions, stores the notice in SQLite, and updates Dashboard
+              and All Notices immediately.
             </p>
           </div>
         </div>
       </div>
 
       {/* Success Banner */}
-      {submittedNoticeId && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 text-xs text-emerald-200">
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>
-              Notice <strong className="font-mono">{submittedNoticeId}</strong> added to
-              local state!
+      {uploadedNotice && (
+        <div className="space-y-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 text-xs text-emerald-200">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>
+                Processed <strong className="font-mono">{uploadedNotice.id}</strong>:{' '}
+                <strong className="text-white">{uploadedNotice.title}</strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('notices')}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 font-medium text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              View in All Notices
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2 text-[11px] text-emerald-300/90">
+            <span className="rounded-md bg-black/30 px-2 py-0.5">
+              Category: {uploadedNotice.category} ({uploadedNotice.provenance?.category})
+            </span>
+            <span className="rounded-md bg-black/30 px-2 py-0.5">
+              Deadline Status: {uploadedNotice.deadlineStatus}
+            </span>
+            <span className="rounded-md bg-black/30 px-2 py-0.5">
+              Pages: {uploadedNotice.pageCount}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('notices')}
-            className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 font-medium text-emerald-200 transition hover:bg-emerald-500/25"
-          >
-            View in All Notices
-          </button>
         </div>
       )}
 
@@ -193,7 +176,7 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
         {/* Dropzone */}
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Notice Document (PDF, PNG, JPG, TXT · Max 5 MB)
+            PDF Notice Document (.pdf · Max 5 MB)
           </label>
 
           <div
@@ -203,7 +186,7 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => !isUploading && fileInputRef.current?.click()}
             className={`mt-2 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition ${
               isDragging
                 ? 'border-[#8B5CF6] bg-[#8B5CF6]/10'
@@ -213,7 +196,8 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.png,.jpg,.jpeg,.txt"
+              accept=".pdf,application/pdf"
+              disabled={isUploading}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) handleFileSelection(file);
@@ -222,14 +206,20 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
             />
 
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#8B5CF6]/15 text-[#8B5CF6]">
-              <UploadCloud className="h-6 w-6" />
+              {isUploading ? (
+                <Loader2 className="h-6 w-6 animate-spin" />
+              ) : (
+                <UploadCloud className="h-6 w-6" />
+              )}
             </div>
 
             <p className="mt-3 text-sm font-medium text-white">
-              Click to browse or drag & drop a notice file
+              {isUploading
+                ? 'Extracting and analyzing PDF...'
+                : 'Click to browse or drag & drop a PDF notice'}
             </p>
             <p className="mt-1 text-xs text-zinc-400">
-              Accepted: PDF, PNG, JPG, TXT up to 5 MB
+              Text-based PDFs up to 5 MB (OCR for scanned PDFs is not supported yet)
             </p>
           </div>
 
@@ -246,11 +236,12 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
               </div>
               <button
                 type="button"
+                disabled={isUploading}
                 onClick={() => {
                   setSelectedFile(null);
                   if (fileInputRef.current) fileInputRef.current.value = '';
                 }}
-                className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-50"
                 aria-label="Remove selected file"
               >
                 <X className="h-3.5 w-3.5" />
@@ -266,117 +257,102 @@ export default function UploadNoticePage({ onAddNotice, onNavigate }) {
           )}
         </div>
 
-        {/* Metadata Inputs */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="notice-title"
-              className="block text-xs font-medium text-zinc-300"
-            >
-              Notice Title *
-            </label>
-            <input
-              id="notice-title"
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Mid-Semester Practical Schedule"
-              className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6] focus:outline-none"
-            />
-          </div>
+        {/* Optional Overrides */}
+        <div className="space-y-4 border-t border-[#27272A] pt-4">
+          <p className="text-xs text-zinc-400">
+            Optional Overrides — leave blank to let the PDF analyzer extract or infer them automatically.
+          </p>
 
-          <div>
-            <label
-              htmlFor="notice-department"
-              className="block text-xs font-medium text-zinc-300"
-            >
-              Issuing Department *
-            </label>
-            <input
-              id="notice-department"
-              type="text"
-              value={department}
-              onChange={(e) => setDepartment(e.target.value)}
-              placeholder="e.g., School of Computer Engineering"
-              className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6] focus:outline-none"
-            />
-          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="notice-title"
+                className="block text-xs font-medium text-zinc-300"
+              >
+                Title Override (Optional)
+              </label>
+              <input
+                id="notice-title"
+                type="text"
+                disabled={isUploading}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Auto-extracted from PDF if left blank"
+                className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6] focus:outline-none disabled:opacity-60"
+              />
+            </div>
 
-          <div>
-            <label
-              htmlFor="notice-category"
-              className="block text-xs font-medium text-zinc-300"
-            >
-              Category
-            </label>
-            <select
-              id="notice-category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white focus:border-[#8B5CF6] focus:outline-none"
-            >
-              {NOTICE_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
-                <option key={cat} value={cat} className="bg-[#18181B]">
-                  {cat}
+            <div>
+              <label
+                htmlFor="notice-department"
+                className="block text-xs font-medium text-zinc-300"
+              >
+                Department Override (Optional)
+              </label>
+              <input
+                id="notice-department"
+                type="text"
+                disabled={isUploading}
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                placeholder="Auto-detected if identifiable"
+                className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6] focus:outline-none disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="notice-category"
+                className="block text-xs font-medium text-zinc-300"
+              >
+                Category Override (Optional)
+              </label>
+              <select
+                id="notice-category"
+                disabled={isUploading}
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white focus:border-[#8B5CF6] focus:outline-none disabled:opacity-60"
+              >
+                <option value="" className="bg-[#18181B]">
+                  Auto-categorize from PDF
                 </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="notice-deadline"
-              className="block text-xs font-medium text-zinc-300"
-            >
-              Deadline (Optional)
-            </label>
-            <input
-              id="notice-deadline"
-              type="date"
-              value={deadline}
-              onChange={(e) => setDeadline(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white focus:border-[#8B5CF6] focus:outline-none"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="notice-summary"
-              className="block text-xs font-medium text-zinc-300"
-            >
-              Summary / Notes (Optional)
-            </label>
-            <textarea
-              id="notice-summary"
-              rows={3}
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-              placeholder="Brief description or key instructions..."
-              className="mt-1.5 w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6] focus:outline-none"
-            />
+                {NOTICE_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
+                  <option key={cat} value={cat} className="bg-[#18181B]">
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
-        {formError && (
-          <p className="flex items-center gap-1.5 text-xs text-red-400" role="alert">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{formError}</span>
-          </p>
+        {submitError && (
+          <div
+            className="flex items-start gap-2 rounded-xl border border-red-500/35 bg-red-500/10 p-3 text-xs text-red-300"
+            role="alert"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <span>{submitError}</span>
+          </div>
         )}
 
         <div className="flex items-center justify-end gap-3 border-t border-[#27272A] pt-4">
           <button
             type="button"
+            disabled={isUploading}
             onClick={() => onNavigate('notices')}
-            className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-white"
+            className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-white disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="rounded-xl bg-[#8B5CF6] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#7C3AED] focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/50"
+            disabled={isUploading}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#8B5CF6] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#7C3AED] focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/50 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Add Notice (Local Demo)
+            {isUploading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{isUploading ? 'Analyzing PDF...' : 'Upload & Analyze PDF'}</span>
           </button>
         </div>
       </form>

@@ -1,0 +1,68 @@
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+CategoryType = Literal[
+    "Academics",
+    "Examinations",
+    "Placements",
+    "Events",
+    "Scholarships",
+    "Administration",
+]
+
+DeadlineStatusType = Literal[
+    "upcoming",
+    "urgent",
+    "expired",
+    "missing_or_uncertain",
+]
+
+ProvenanceSource = Literal["extracted", "inferred", "user_override", "not_found"]
+
+
+class FieldProvenance(BaseModel):
+    title: ProvenanceSource
+    department: ProvenanceSource
+    category: ProvenanceSource
+    deadline: ProvenanceSource
+
+
+class DetectedDateItem(BaseModel):
+    raw_text: str
+    iso_date: str
+    context: str
+    is_deadline_candidate: bool = False
+
+
+class NoticeResponse(BaseModel):
+    id: str
+    title: str
+    category: CategoryType
+    department: str
+    publishedAt: str
+    deadline: Optional[str] = None
+    deadlineStatus: DeadlineStatusType
+    daysUntilDeadline: Optional[int] = None
+    urgency: Literal["high", "medium", "low"]
+    version: int = 1
+    changeDetected: bool = False
+    changeSummary: Optional[str] = None
+    changes: list[dict] = Field(default_factory=list)
+    summary: str
+    keyPoints: list[str] = Field(default_factory=list)
+    importantDates: list[DetectedDateItem] = Field(default_factory=list)
+    extractedText: str
+    sourceFile: str
+    pageCount: int
+    provenance: FieldProvenance
+    isDemo: bool = False
+
+
+class NoticeListResponse(BaseModel):
+    notices: list[NoticeResponse]
+    count: int
+
+
+class DeleteResponse(BaseModel):
+    deleted: bool
+    id: str
