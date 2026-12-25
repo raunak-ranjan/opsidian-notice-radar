@@ -17,7 +17,16 @@ DeadlineStatusType = Literal[
     "missing_or_uncertain",
 ]
 
-ProvenanceSource = Literal["extracted", "inferred", "user_override", "not_found"]
+ProvenanceSource = Literal[
+    "extracted",
+    "ocr_extracted",
+    "ocr_low_confidence",
+    "inferred",
+    "user_override",
+    "not_found",
+]
+
+ExtractionMethodType = Literal["pdf_text", "ocr"]
 
 ChangeType = Literal[
     "deadline",
@@ -71,6 +80,9 @@ class NoticeVersionRecord(BaseModel):
     extractedText: str
     sourceFile: str
     pageCount: int
+    extractionMethod: ExtractionMethodType = "pdf_text"
+    ocrConfidence: Optional[float] = None
+    lowConfidenceWarning: bool = False
     provenance: FieldProvenance
 
 
@@ -94,6 +106,9 @@ class NoticeResponse(BaseModel):
     extractedText: str
     sourceFile: str
     pageCount: int
+    extractionMethod: ExtractionMethodType = "pdf_text"
+    ocrConfidence: Optional[float] = None
+    lowConfidenceWarning: bool = False
     provenance: FieldProvenance
     isDemo: bool = False
 

@@ -1,8 +1,12 @@
 from dataclasses import dataclass
 import fitz  # PyMuPDF
 
+from app.services.ocr_service import OCREngineError, extract_text_via_ocr
+
 MAX_PDF_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_PDF_PAGES = 25
 ALLOWED_MIME_TYPES = {"application/pdf", "application/x-pdf", ""}
+MIN_SELECTABLE_TEXT_CHARS = 20
 
 
 class PDFValidationError(Exception):
@@ -19,6 +23,9 @@ class ExtractedPDF:
     text: str
     page_count: int
     filename: str
+    extraction_method: str = "pdf_text"
+    ocr_confidence: float | None = None
+    low_confidence_warning: bool = False
 
 
 def extract_text_from_pdf(
@@ -26,10 +33,10 @@ def extract_text_from_pdf(
     filename: str,
     content_type: str | None = None,
 ) -> ExtractedPDF:
-    """Validate an uploaded PDF and extract its text using PyMuPDF.
+    """Validate an uploaded PDF and extract text via PyMuPDF, falling back to OCR if needed.
 
     Never executes uploaded content. Rejects non-PDF, empty, >5MB,
-    corrupted, and scanned/image-only PDFs with clear error messages.
+    and corrupted PDFs with clear error messages.
     """
     safe_name = (filename or "").strip()
     if not safe_name.lower().endswith(".pdf"):
@@ -85,6 +92,11 @@ def extract_text_from_pdf(
                 "The PDF document contains no pages.",
                 status_code=422,
             )
+        if page_count > MAX_PDF_PAGES:
+            raise PDFValidationError(
+                f"PDF has {page_count} pages, which exceeds the maximum limit of {MAX_PDF_PAGES} pages.",
+                status_code=422,
+            )
 
         pages_text: list[str] = []
         for page in doc:
@@ -93,16 +105,32 @@ def extract_text_from_pdf(
                 pages_text.append(page_text.strip())
 
         combined_text = "\n\n".join(pages_text).strip()
-        if not combined_text:
-            raise PDFValidationError(
-                "No selectable text was found in this PDF. It appears to be a scanned or image-only document, and OCR is not supported yet.",
-                status_code=422,
+        non_ws_len = len("".join(combined_text.split()))
+
+        # First choice: normal PyMuPDF selectable text extraction
+        if non_ws_len >= MIN_SELECTABLE_TEXT_CHARS:
+            return ExtractedPDF(
+                text=combined_text,
+                page_count=page_count,
+                filename=safe_name,
+                extraction_method="pdf_text",
+                ocr_confidence=None,
+                low_confidence_warning=False,
             )
 
+        # Fallback: scanned/image-only PDF -> local Tesseract OCR
+        try:
+            ocr_result = extract_text_via_ocr(doc, lang="eng")
+        except OCREngineError as exc:
+            raise PDFValidationError(exc.message, status_code=exc.status_code) from exc
+
         return ExtractedPDF(
-            text=combined_text,
-            page_count=page_count,
+            text=ocr_result.text,
+            page_count=ocr_result.page_count,
             filename=safe_name,
+            extraction_method="ocr",
+            ocr_confidence=ocr_result.average_confidence,
+            low_confidence_warning=ocr_result.low_confidence_warning,
         )
     finally:
         doc.close()

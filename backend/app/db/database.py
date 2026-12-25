@@ -16,6 +16,20 @@ def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(
+    conn: sqlite3.Connection,
+    table: str,
+    column: str,
+    col_def: str,
+) -> None:
+    cols = {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
 def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
     with get_connection(db_path) as conn:
         conn.execute(
@@ -102,6 +116,12 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
             """
         )
 
+        # Safe migration for Milestone 4 OCR metadata columns
+        for tbl in ("notices", "notice_versions"):
+            _ensure_column(tbl_conn := conn, tbl, "extraction_method", "TEXT NOT NULL DEFAULT 'pdf_text'")
+            _ensure_column(tbl_conn, tbl, "ocr_confidence", "REAL")
+            _ensure_column(tbl_conn, tbl, "low_confidence_warning", "INTEGER NOT NULL DEFAULT 0")
+
         # Safe migration: backfill existing notices that lack a notice_versions row
         conn.execute(
             """
@@ -109,13 +129,15 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                 notice_id, version, title, category, department, published_at,
                 deadline, deadline_status, days_until_deadline, urgency, summary,
                 key_points_json, important_dates_json, extracted_text,
-                source_file, page_count, provenance_json
+                source_file, page_count, extraction_method, ocr_confidence,
+                low_confidence_warning, provenance_json
             )
             SELECT
                 id, version, title, category, department, published_at,
                 deadline, deadline_status, days_until_deadline, urgency, summary,
                 key_points_json, important_dates_json, extracted_text,
-                source_file, page_count, provenance_json
+                source_file, page_count, extraction_method, ocr_confidence,
+                low_confidence_warning, provenance_json
             FROM notices
             """
         )
@@ -123,6 +145,7 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict:
+    keys = row.keys()
     return {
         "id": row["id"],
         "title": row["title"],
@@ -143,12 +166,16 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
         "extractedText": row["extracted_text"],
         "sourceFile": row["source_file"],
         "pageCount": row["page_count"],
+        "extractionMethod": row["extraction_method"] if "extraction_method" in keys else "pdf_text",
+        "ocrConfidence": row["ocr_confidence"] if "ocr_confidence" in keys else None,
+        "lowConfidenceWarning": bool(row["low_confidence_warning"]) if "low_confidence_warning" in keys else False,
         "provenance": json.loads(row["provenance_json"]),
         "isDemo": bool(row["is_demo"]),
     }
 
 
 def _version_row_to_dict(row: sqlite3.Row) -> dict:
+    keys = row.keys()
     return {
         "noticeId": row["notice_id"],
         "version": row["version"],
@@ -166,6 +193,9 @@ def _version_row_to_dict(row: sqlite3.Row) -> dict:
         "extractedText": row["extracted_text"],
         "sourceFile": row["source_file"],
         "pageCount": row["page_count"],
+        "extractionMethod": row["extraction_method"] if "extraction_method" in keys else "pdf_text",
+        "ocrConfidence": row["ocr_confidence"] if "ocr_confidence" in keys else None,
+        "lowConfidenceWarning": bool(row["low_confidence_warning"]) if "low_confidence_warning" in keys else False,
         "provenance": json.loads(row["provenance_json"]),
     }
 
@@ -191,8 +221,9 @@ def insert_notice(notice: dict, db_path: Path | str = DEFAULT_DB_PATH) -> dict:
                 deadline_status, days_until_deadline, urgency, version,
                 change_detected, change_summary, changes_json, summary,
                 key_points_json, important_dates_json, extracted_text,
-                source_file, page_count, provenance_json, is_demo
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                source_file, page_count, extraction_method, ocr_confidence,
+                low_confidence_warning, provenance_json, is_demo
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 notice["id"],
@@ -214,6 +245,9 @@ def insert_notice(notice: dict, db_path: Path | str = DEFAULT_DB_PATH) -> dict:
                 notice["extractedText"],
                 notice["sourceFile"],
                 notice["pageCount"],
+                notice.get("extractionMethod", "pdf_text"),
+                notice.get("ocrConfidence"),
+                1 if notice.get("lowConfidenceWarning") else 0,
                 json.dumps(notice["provenance"]),
                 1 if notice.get("isDemo") else 0,
             ),
@@ -224,8 +258,9 @@ def insert_notice(notice: dict, db_path: Path | str = DEFAULT_DB_PATH) -> dict:
                 notice_id, version, title, category, department, published_at,
                 deadline, deadline_status, days_until_deadline, urgency, summary,
                 key_points_json, important_dates_json, extracted_text,
-                source_file, page_count, provenance_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                source_file, page_count, extraction_method, ocr_confidence,
+                low_confidence_warning, provenance_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 notice["id"],
@@ -244,6 +279,9 @@ def insert_notice(notice: dict, db_path: Path | str = DEFAULT_DB_PATH) -> dict:
                 notice["extractedText"],
                 notice["sourceFile"],
                 notice["pageCount"],
+                notice.get("extractionMethod", "pdf_text"),
+                notice.get("ocrConfidence"),
+                1 if notice.get("lowConfidenceWarning") else 0,
                 json.dumps(notice["provenance"]),
             ),
         )
@@ -277,8 +315,9 @@ def append_notice_version(
                 notice_id, version, title, category, department, published_at,
                 deadline, deadline_status, days_until_deadline, urgency, summary,
                 key_points_json, important_dates_json, extracted_text,
-                source_file, page_count, provenance_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                source_file, page_count, extraction_method, ocr_confidence,
+                low_confidence_warning, provenance_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 notice_id,
@@ -297,6 +336,9 @@ def append_notice_version(
                 new_version_data["extractedText"],
                 new_version_data["sourceFile"],
                 new_version_data["pageCount"],
+                new_version_data.get("extractionMethod", "pdf_text"),
+                new_version_data.get("ocrConfidence"),
+                1 if new_version_data.get("lowConfidenceWarning") else 0,
                 json.dumps(new_version_data["provenance"]),
             ),
         )
@@ -343,7 +385,8 @@ def append_notice_version(
                 change_summary = ?, changes_json = ?, summary = ?,
                 key_points_json = ?, important_dates_json = ?,
                 extracted_text = ?, source_file = ?, page_count = ?,
-                provenance_json = ?
+                extraction_method = ?, ocr_confidence = ?,
+                low_confidence_warning = ?, provenance_json = ?
             WHERE id = ?
             """,
             (
@@ -365,6 +408,9 @@ def append_notice_version(
                 new_version_data["extractedText"],
                 new_version_data["sourceFile"],
                 new_version_data["pageCount"],
+                new_version_data.get("extractionMethod", "pdf_text"),
+                new_version_data.get("ocrConfidence"),
+                1 if new_version_data.get("lowConfidenceWarning") else 0,
                 json.dumps(new_version_data["provenance"]),
                 notice_id,
             ),

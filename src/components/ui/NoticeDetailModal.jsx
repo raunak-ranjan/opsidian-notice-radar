@@ -22,6 +22,14 @@ function ProvenanceTag({ source }) {
       text: 'Extracted',
       cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
     },
+    ocr_extracted: {
+      text: 'OCR Extracted',
+      cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+    },
+    ocr_low_confidence: {
+      text: 'OCR Low Confidence',
+      cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    },
     inferred: {
       text: 'Inferred',
       cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
@@ -114,6 +122,11 @@ export default function NoticeDetailModal({ notice, onClose }) {
             <span className="font-mono text-xs text-zinc-400">
               {notice.id} · v{notice.version}
             </span>
+            {notice.extractionMethod === 'ocr' && (
+              <span className="inline-flex items-center rounded-full border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300">
+                OCR ({notice.ocrConfidence ?? '—'}%)
+              </span>
+            )}
             {notice.changeDetected && (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#F97316]/40 bg-[#F97316]/15 px-2.5 py-0.5 text-xs font-medium text-[#F97316]">
                 <GitCompareArrows className="h-3.5 w-3.5" />
@@ -139,6 +152,14 @@ export default function NoticeDetailModal({ notice, onClose }) {
           {notice.title}
           <ProvenanceTag source={notice.provenance?.title} />
         </h2>
+
+        {notice.lowConfidenceWarning && (
+          <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <strong>Low OCR Confidence ({notice.ocrConfidence ?? '—'}%):</strong> This
+            scanned PDF had low recognition confidence. Review extracted dates
+            and text below before acting on them.
+          </div>
+        )}
 
         {/* Meta Grid */}
         <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#27272A] bg-[#09090B] p-4 sm:grid-cols-3">
@@ -309,6 +330,12 @@ export default function NoticeDetailModal({ notice, onClose }) {
                     Source:{' '}
                     <span className="font-mono text-zinc-200">
                       {activeVersionObj.sourceFile}
+                    </span>
+                    {' · '}
+                    <span className="text-zinc-300">
+                      {activeVersionObj.extractionMethod === 'ocr'
+                        ? `OCR (${activeVersionObj.ocrConfidence ?? '—'}%)`
+                        : 'PDF Text'}
                     </span>
                   </span>
                   <span>Uploaded: {formatDateTime(activeVersionObj.publishedAt)}</span>

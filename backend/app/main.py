@@ -202,6 +202,9 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
             title_override=title,
             department_override=department,
             category_override=category,
+            extraction_method=extracted.extraction_method,
+            ocr_confidence=extracted.ocr_confidence,
+            low_confidence_warning=extracted.low_confidence_warning,
         )
 
         # Case 1: User explicitly chose a target notice to revise

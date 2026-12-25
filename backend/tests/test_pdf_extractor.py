@@ -69,9 +69,9 @@ def test_reject_corrupted_pdf():
     assert exc.value.status_code == 400
 
 
-def test_reject_scanned_or_blank_pdf_with_ocr_message():
+def test_reject_blank_pdf_after_ocr_fallback():
     blank_pdf = make_blank_pdf()
     with pytest.raises(PDFValidationError) as exc:
-        extract_text_from_pdf(blank_pdf, "scanned.pdf", "application/pdf")
+        extract_text_from_pdf(blank_pdf, "blank.pdf", "application/pdf")
     assert exc.value.status_code == 422
-    assert "OCR is not supported yet" in exc.value.message
+    assert "OCR could not extract readable text" in exc.value.message

@@ -45,6 +45,12 @@ export default function NoticeCard({ notice, onSelect }) {
                 Updated v{notice.version}
               </span>
             )}
+
+            {notice.extractionMethod === 'ocr' && (
+              <span className="inline-flex items-center rounded-full border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                OCR
+              </span>
+            )}
           </div>
 
           <span className="font-mono text-[11px] text-zinc-500">

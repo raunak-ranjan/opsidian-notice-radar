@@ -168,13 +168,13 @@ export default function UploadNoticePage({
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#8B5CF6]" />
           <div>
             <p className="font-semibold text-white">
-              Real PDF Intelligence & Change Detection Engine
+              Real PDF &amp; Scanned OCR Intelligence Engine
             </p>
             <p className="mt-1 text-zinc-300">
-              Upload a text-based PDF (max 5 MB). The FastAPI backend extracts text
-              via PyMuPDF, checks for revisions of existing notices without
-              overwriting history, detects deadline/schedule/instruction changes, and
-              persists versions in SQLite.
+              Upload a text-based or scanned PDF (max 5 MB). The FastAPI backend
+              uses PyMuPDF text extraction first, automatically falls back to
+              local Tesseract OCR for scanned/image-only PDFs, checks for
+              revisions, and persists versions in SQLite.
             </p>
           </div>
         </div>
@@ -262,7 +262,22 @@ export default function UploadNoticePage({
               {uploadedNotice.changeSummary}
             </p>
           )}
+          {uploadedNotice.lowConfidenceWarning && (
+            <p className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-amber-200">
+              <strong>
+                Low OCR Confidence ({uploadedNotice.ocrConfidence ?? '—'}%):{' '}
+              </strong>
+              The scanned PDF quality was below 60%. Please verify extracted dates,
+              department, and instructions carefully.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2 text-[11px] text-emerald-300/90">
+            <span className="rounded-md bg-black/30 px-2 py-0.5">
+              Extraction:{' '}
+              {uploadedNotice.extractionMethod === 'ocr'
+                ? `OCR (${uploadedNotice.ocrConfidence ?? '—'}%)`
+                : 'PDF Text'}
+            </span>
             <span className="rounded-md bg-black/30 px-2 py-0.5">
               Category: {uploadedNotice.category} ({uploadedNotice.provenance?.category})
             </span>
@@ -323,11 +338,11 @@ export default function UploadNoticePage({
 
             <p className="mt-3 text-sm font-medium text-white">
               {isUploading
-                ? 'Extracting and analyzing PDF...'
+                ? 'Extracting text (running Tesseract OCR if scanned)...'
                 : 'Click to browse or drag & drop a PDF notice'}
             </p>
             <p className="mt-1 text-xs text-zinc-400">
-              Text-based PDFs up to 5 MB (OCR for scanned PDFs is not supported yet)
+              Text-based or scanned PDFs up to 5 MB
             </p>
           </div>
 

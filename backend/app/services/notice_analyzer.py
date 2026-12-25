@@ -320,13 +320,22 @@ def analyze_notice_text(
     department_override: Optional[str] = None,
     category_override: Optional[CategoryType] = None,
     reference_date: Optional[date] = None,
+    extraction_method: str = "pdf_text",
+    ocr_confidence: Optional[float] = None,
+    low_confidence_warning: bool = False,
 ) -> dict:
+    def _tag_extracted_source(base_source: str) -> str:
+        if extraction_method == "ocr" and base_source == "extracted":
+            return "ocr_low_confidence" if low_confidence_warning else "ocr_extracted"
+        return base_source
+
     extracted_title, title_prov = extract_title(text, filename)
     if title_override and title_override.strip():
         final_title = title_override.strip()
         title_prov = "user_override"
     else:
         final_title = extracted_title
+        title_prov = _tag_extracted_source(title_prov)
 
     extracted_dept, dept_prov = extract_department(text)
     if department_override and department_override.strip():
@@ -334,6 +343,7 @@ def analyze_notice_text(
         dept_prov = "user_override"
     else:
         final_dept = extracted_dept
+        dept_prov = _tag_extracted_source(dept_prov)
 
     if category_override:
         final_category: CategoryType = category_override
@@ -345,6 +355,7 @@ def analyze_notice_text(
     important_dates, deadline_iso, deadline_status, days_left, deadline_prov = (
         extract_dates_and_deadline(text, reference_date=reference_date)
     )
+    deadline_prov = _tag_extracted_source(deadline_prov)
 
     summary, key_points = extract_actions_and_summary(text)
 
@@ -375,6 +386,9 @@ def analyze_notice_text(
         "extractedText": text,
         "sourceFile": filename,
         "pageCount": page_count,
+        "extractionMethod": extraction_method,
+        "ocrConfidence": ocr_confidence,
+        "lowConfidenceWarning": low_confidence_warning,
         "provenance": FieldProvenance(
             title=title_prov,
             department=dept_prov,
