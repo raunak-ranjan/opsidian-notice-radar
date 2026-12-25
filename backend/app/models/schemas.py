@@ -159,3 +159,72 @@ class ConfirmMatchRequest(BaseModel):
 class DeleteResponse(BaseModel):
     deleted: bool
     id: str
+
+
+TriggerType = Literal[
+    "new_notice",
+    "notice_revised",
+    "important_change",
+    "ocr_low_confidence",
+]
+
+NotificationSeverity = Literal["urgent", "warning", "normal"]
+
+
+class NotificationItem(BaseModel):
+    id: str
+    studentId: str
+    noticeId: str
+    noticeVersion: int
+    triggerType: TriggerType
+    severity: NotificationSeverity
+    title: str
+    message: str
+    dedupeKey: str
+    isRead: bool
+    readAt: Optional[str] = None
+    createdAt: str
+
+
+class NotificationListResponse(BaseModel):
+    notifications: list[NotificationItem]
+    count: int
+    unreadCount: int
+
+
+class NotificationReadResponse(BaseModel):
+    id: str
+    isRead: bool
+
+
+class MarkAllReadResponse(BaseModel):
+    markedCount: int
+
+
+class StudentPreferencesResponse(BaseModel):
+    studentId: str
+    categories: list[CategoryType]
+    departments: list[str]
+    courseKeywords: list[str]
+    semesterKeywords: list[str]
+    importantOnly: bool
+    inAppEnabled: bool
+    updatedAt: str
+
+
+class StudentPreferencesUpdateRequest(BaseModel):
+    categories: list[CategoryType] = Field(
+        default_factory=lambda: [
+            "Academics",
+            "Examinations",
+            "Placements",
+            "Events",
+            "Scholarships",
+            "Administration",
+        ]
+    )
+    departments: list[str] = Field(default_factory=list, max_length=25)
+    courseKeywords: list[str] = Field(default_factory=list, max_length=25)
+    semesterKeywords: list[str] = Field(default_factory=list, max_length=25)
+    importantOnly: bool = False
+    inAppEnabled: bool = True

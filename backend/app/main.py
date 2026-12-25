@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from typing import Literal, Optional, Union
 import uuid
 
@@ -11,34 +12,64 @@ from fastapi.responses import JSONResponse
 from app.db.database import (
     DEFAULT_DB_PATH,
     append_notice_version,
+    count_unread_notifications,
     delete_notice,
     get_notice_by_id,
     get_notice_version_by_number,
     get_notice_versions,
+    get_student_preferences,
     init_db,
     insert_notice,
     list_notices,
+    list_notifications,
+    mark_all_notifications_read,
+    mark_notification_read,
     pop_pending_upload,
     save_pending_upload,
+    upsert_student_preferences,
 )
 from app.models.schemas import (
     CategoryType,
     ConfirmMatchRequest,
     DeleteResponse,
+    MarkAllReadResponse,
     NoticeDiffResponse,
     NoticeListResponse,
     NoticeResponse,
     NoticeVersionsResponse,
+    NotificationListResponse,
+    NotificationReadResponse,
+    StudentPreferencesResponse,
+    StudentPreferencesUpdateRequest,
     UploadMatchPendingResponse,
 )
 from app.services.change_detector import detect_notice_changes
 from app.services.notice_analyzer import analyze_notice_text
+from app.services.notification_service import create_notifications_for_notice
 from app.services.pdf_extractor import (
     MAX_PDF_SIZE_BYTES,
     PDFValidationError,
     extract_text_from_pdf,
 )
 from app.services.version_matcher import find_matching_notices
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_generate_notifications(notice: dict, db_path) -> None:
+    """Trigger notifications safely after notice persistence without failing ingestion."""
+    try:
+        create_notifications_for_notice(
+            notice,
+            student_id="default-student",
+            db_path=db_path,
+        )
+    except Exception:
+        logger.exception(
+            "Notification generation failed after persisting notice_id=%s version=%s",
+            notice.get("id"),
+            notice.get("version"),
+        )
 
 
 @asynccontextmanager
@@ -212,6 +243,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
             updated = _merge_as_revision(
                 target_notice_id.strip(), analyzed, app.state.db_path
             )
+            _safe_generate_notifications(updated, app.state.db_path)
             return updated
 
         # Case 2: Auto-match check against existing notices (unless user forced 'new')
@@ -223,6 +255,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
                 updated = _merge_as_revision(
                     assessment.best_notice_id, analyzed, app.state.db_path
                 )
+                _safe_generate_notifications(updated, app.state.db_path)
                 return updated
 
             if assessment.decision == "confirm" and assessment.candidates:
@@ -249,6 +282,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
 
         # Case 3: No match or user requested 'new'
         insert_notice(analyzed, app.state.db_path)
+        _safe_generate_notifications(analyzed, app.state.db_path)
         return analyzed
 
     @app.post("/api/notices/confirm-match", response_model=NoticeResponse, status_code=201)
@@ -263,6 +297,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         analyzed, candidates = pending
         if body.action == "create_new":
             insert_notice(analyzed, app.state.db_path)
+            _safe_generate_notifications(analyzed, app.state.db_path)
             return analyzed
 
         target_id = body.targetNoticeId or (
@@ -274,7 +309,78 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
                 detail="No targetNoticeId provided for merge.",
             )
 
-        return _merge_as_revision(target_id, analyzed, app.state.db_path)
+        updated = _merge_as_revision(target_id, analyzed, app.state.db_path)
+        _safe_generate_notifications(updated, app.state.db_path)
+        return updated
+
+    @app.get("/api/notifications", response_model=NotificationListResponse)
+    def get_notifications(
+        unread_only: bool = Query(default=False),
+        limit: int = Query(default=50, ge=1, le=200),
+    ):
+        items = list_notifications(
+            student_id="default-student",
+            unread_only=unread_only,
+            limit=limit,
+            db_path=app.state.db_path,
+        )
+        unread_count = count_unread_notifications(
+            student_id="default-student",
+            db_path=app.state.db_path,
+        )
+        return {
+            "notifications": items,
+            "count": len(items),
+            "unreadCount": unread_count,
+        }
+
+    @app.patch(
+        "/api/notifications/{notification_id}/read",
+        response_model=NotificationReadResponse,
+    )
+    def read_single_notification(notification_id: str):
+        updated = mark_notification_read(
+            notification_id=notification_id,
+            student_id="default-student",
+            db_path=app.state.db_path,
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Notification '{notification_id}' not found.",
+            )
+        return {"id": notification_id, "isRead": True}
+
+    @app.post("/api/notifications/mark-all-read", response_model=MarkAllReadResponse)
+    def read_all_notifications():
+        marked = mark_all_notifications_read(
+            student_id="default-student",
+            db_path=app.state.db_path,
+        )
+        return {"markedCount": marked}
+
+    @app.get("/api/preferences", response_model=StudentPreferencesResponse)
+    def read_preferences():
+        return get_student_preferences(
+            student_id="default-student",
+            db_path=app.state.db_path,
+        )
+
+    @app.put("/api/preferences", response_model=StudentPreferencesResponse)
+    def update_preferences(body: StudentPreferencesUpdateRequest):
+        cleaned = {
+            "categories": body.categories,
+            "departments": [d.strip() for d in body.departments if d.strip()],
+            "courseKeywords": [k.strip() for k in body.courseKeywords if k.strip()],
+            "semesterKeywords": [s.strip() for s in body.semesterKeywords if s.strip()],
+            "importantOnly": body.importantOnly,
+            "inAppEnabled": body.inAppEnabled,
+        }
+        return upsert_student_preferences(
+            cleaned,
+            student_id="default-student",
+            db_path=app.state.db_path,
+        )
 
     @app.delete("/api/notices/{notice_id}", response_model=DeleteResponse)
     def remove_notice(notice_id: str):

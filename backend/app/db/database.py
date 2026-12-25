@@ -116,6 +116,56 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS student_preferences (
+                student_id TEXT PRIMARY KEY,
+                categories_json TEXT NOT NULL DEFAULT '["Academics","Examinations","Placements","Events","Scholarships","Administration"]',
+                departments_json TEXT NOT NULL DEFAULT '[]',
+                course_keywords_json TEXT NOT NULL DEFAULT '[]',
+                semester_keywords_json TEXT NOT NULL DEFAULT '[]',
+                important_only INTEGER NOT NULL DEFAULT 0,
+                in_app_enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id TEXT PRIMARY KEY,
+                student_id TEXT NOT NULL DEFAULT 'default-student',
+                notice_id TEXT NOT NULL,
+                notice_version INTEGER NOT NULL DEFAULT 1,
+                trigger_type TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'normal',
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                dedupe_key TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                read_at TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE(student_id, dedupe_key),
+                FOREIGN KEY (notice_id) REFERENCES notices(id) ON DELETE CASCADE
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_notifications_student_read_created
+            ON notifications (student_id, is_read, created_at DESC)
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_notifications_notice_id
+            ON notifications (notice_id)
+            """
+        )
+
         # Safe migration for Milestone 4 OCR metadata columns
         for tbl in ("notices", "notice_versions"):
             _ensure_column(tbl_conn := conn, tbl, "extraction_method", "TEXT NOT NULL DEFAULT 'pdf_text'")
@@ -521,3 +571,218 @@ def delete_notice(
         )
         conn.commit()
     return cursor.rowcount > 0
+
+
+DEFAULT_CATEGORIES = [
+    "Academics",
+    "Examinations",
+    "Placements",
+    "Events",
+    "Scholarships",
+    "Administration",
+]
+
+
+def _prefs_row_to_dict(row: sqlite3.Row) -> dict:
+    return {
+        "studentId": row["student_id"],
+        "categories": json.loads(row["categories_json"]),
+        "departments": json.loads(row["departments_json"]),
+        "courseKeywords": json.loads(row["course_keywords_json"]),
+        "semesterKeywords": json.loads(row["semester_keywords_json"]),
+        "importantOnly": bool(row["important_only"]),
+        "inAppEnabled": bool(row["in_app_enabled"]),
+        "updatedAt": row["updated_at"],
+    }
+
+
+def _notification_row_to_dict(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "studentId": row["student_id"],
+        "noticeId": row["notice_id"],
+        "noticeVersion": row["notice_version"],
+        "triggerType": row["trigger_type"],
+        "severity": row["severity"],
+        "title": row["title"],
+        "message": row["message"],
+        "dedupeKey": row["dedupe_key"],
+        "isRead": bool(row["is_read"]),
+        "readAt": row["read_at"],
+        "createdAt": row["created_at"],
+    }
+
+
+def get_student_preferences(
+    student_id: str = "default-student",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO student_preferences (
+                student_id, categories_json, departments_json,
+                course_keywords_json, semester_keywords_json,
+                important_only, in_app_enabled, updated_at
+            ) VALUES (?, ?, '[]', '[]', '[]', 0, 1, ?)
+            """,
+            (student_id, json.dumps(DEFAULT_CATEGORIES), now_iso),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM student_preferences WHERE student_id = ?",
+            (student_id,),
+        ).fetchone()
+    return _prefs_row_to_dict(row)
+
+
+def upsert_student_preferences(
+    prefs: dict,
+    student_id: str = "default-student",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    categories = prefs.get("categories", DEFAULT_CATEGORIES)
+    departments = prefs.get("departments", [])
+    course_keywords = prefs.get("courseKeywords", [])
+    semester_keywords = prefs.get("semesterKeywords", [])
+    important_only = 1 if prefs.get("importantOnly") else 0
+    in_app_enabled = 1 if prefs.get("inAppEnabled", True) else 0
+
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO student_preferences (
+                student_id, categories_json, departments_json,
+                course_keywords_json, semester_keywords_json,
+                important_only, in_app_enabled, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(student_id) DO UPDATE SET
+                categories_json = excluded.categories_json,
+                departments_json = excluded.departments_json,
+                course_keywords_json = excluded.course_keywords_json,
+                semester_keywords_json = excluded.semester_keywords_json,
+                important_only = excluded.important_only,
+                in_app_enabled = excluded.in_app_enabled,
+                updated_at = excluded.updated_at
+            """,
+            (
+                student_id,
+                json.dumps(categories),
+                json.dumps(departments),
+                json.dumps(course_keywords),
+                json.dumps(semester_keywords),
+                important_only,
+                in_app_enabled,
+                now_iso,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM student_preferences WHERE student_id = ?",
+            (student_id,),
+        ).fetchone()
+    return _prefs_row_to_dict(row)
+
+
+def insert_notification(
+    notification: dict,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> bool:
+    """Insert a notification idempotently using (student_id, dedupe_key).
+
+    Returns True if a new row was inserted, False if deduplicated.
+    """
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT OR IGNORE INTO notifications (
+                id, student_id, notice_id, notice_version, trigger_type,
+                severity, title, message, dedupe_key, is_read, read_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notification["id"],
+                notification.get("studentId", "default-student"),
+                notification["noticeId"],
+                notification.get("noticeVersion", 1),
+                notification["triggerType"],
+                notification.get("severity", "normal"),
+                notification["title"],
+                notification["message"],
+                notification["dedupeKey"],
+                1 if notification.get("isRead") else 0,
+                notification.get("readAt"),
+                notification["createdAt"],
+            ),
+        )
+        conn.commit()
+    return cursor.rowcount > 0
+
+
+def list_notifications(
+    student_id: str = "default-student",
+    unread_only: bool = False,
+    limit: int = 50,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict]:
+    query = "SELECT * FROM notifications WHERE student_id = ?"
+    params: list = [student_id]
+    if unread_only:
+        query += " AND is_read = 0"
+    query += " ORDER BY created_at DESC LIMIT ?"
+    params.append(limit)
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [_notification_row_to_dict(r) for r in rows]
+
+
+def count_unread_notifications(
+    student_id: str = "default-student",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM notifications WHERE student_id = ? AND is_read = 0",
+            (student_id,),
+        ).fetchone()
+    return int(row["cnt"]) if row else 0
+
+
+def mark_notification_read(
+    notification_id: str,
+    student_id: str = "default-student",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> bool:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE notifications
+            SET is_read = 1, read_at = COALESCE(read_at, ?)
+            WHERE id = ? AND student_id = ?
+            """,
+            (now_iso, notification_id, student_id),
+        )
+        conn.commit()
+    return cursor.rowcount > 0
+
+
+def mark_all_notifications_read(
+    student_id: str = "default-student",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE notifications
+            SET is_read = 1, read_at = COALESCE(read_at, ?)
+            WHERE student_id = ? AND is_read = 0
+            """,
+            (now_iso, student_id),
+        )
+        conn.commit()
+    return cursor.rowcount

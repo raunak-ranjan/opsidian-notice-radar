@@ -1,4 +1,6 @@
-import { Menu, Plus, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bell, Menu, Plus, Search } from 'lucide-react';
+import NotificationCenter from '../ui/NotificationCenter';
 
 const PAGE_TITLES = {
   dashboard: {
@@ -11,7 +13,11 @@ const PAGE_TITLES = {
   },
   upload: {
     title: 'Upload Notice',
-    subtitle: 'Stage a campus circular in local demo mode for instant preview.',
+    subtitle: 'Upload a text-based or scanned PDF for extraction and revision detection.',
+  },
+  preferences: {
+    title: 'Notification Preferences',
+    subtitle: 'Customize which campus categories, departments, and keywords trigger alerts.',
   },
 };
 
@@ -19,8 +25,51 @@ export default function Header({
   activePage,
   onOpenMobileMenu,
   onNavigate,
+  notifications = [],
+  unreadCount = 0,
+  notificationsLoading = false,
+  notificationsError = '',
+  noticeUnavailableMessage = '',
+  onRefreshNotifications,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onSelectNotification,
 }) {
+  const [notifOpen, setNotifOpen] = useState(false);
+  const bellContainerRef = useRef(null);
+
   const meta = PAGE_TITLES[activePage] || PAGE_TITLES.dashboard;
+  const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
+
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+
+    const handleOutsideClick = (e) => {
+      if (bellContainerRef.current && !bellContainerRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [notifOpen]);
+
+  const handleSelectNotif = async (notif) => {
+    const opened = await onSelectNotification?.(notif);
+    if (opened !== false) {
+      setNotifOpen(false);
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#27272A] bg-[#09090B]/90 px-4 backdrop-blur-md sm:px-6 lg:px-8">
@@ -54,6 +103,46 @@ export default function Header({
             Search Notices
           </button>
         )}
+
+        {/* Notification Bell & Centre */}
+        <div ref={bellContainerRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setNotifOpen((prev) => !prev)}
+            aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+            aria-expanded={notifOpen}
+            aria-haspopup="dialog"
+            className={`relative rounded-lg border p-2 transition ${
+              notifOpen
+                ? 'border-[#8B5CF6]/60 bg-[#8B5CF6]/15 text-white'
+                : 'border-[#27272A] bg-[#18181B] text-zinc-300 hover:border-zinc-600 hover:text-white'
+            }`}
+          >
+            <Bell className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span
+                data-testid="unread-badge"
+                className="absolute -right-1.5 -top-1.5 flex min-w-[1.15rem] items-center justify-center rounded-full bg-[#F97316] px-1 py-0.2 font-mono text-[10px] font-bold leading-tight text-white shadow"
+              >
+                {badgeText}
+              </span>
+            )}
+          </button>
+
+          <NotificationCenter
+            isOpen={notifOpen}
+            onClose={() => setNotifOpen(false)}
+            notifications={notifications}
+            unreadCount={unreadCount}
+            isLoading={notificationsLoading}
+            error={notificationsError}
+            noticeUnavailableMessage={noticeUnavailableMessage}
+            onRefresh={onRefreshNotifications}
+            onMarkRead={onMarkNotificationRead}
+            onMarkAllRead={onMarkAllNotificationsRead}
+            onSelectNotification={handleSelectNotif}
+          />
+        </div>
 
         {activePage !== 'upload' && (
           <button

@@ -7,6 +7,15 @@ export default function AppShell({
   onNavigate,
   noticeCount,
   changedCount,
+  notifications,
+  unreadCount,
+  notificationsLoading,
+  notificationsError,
+  noticeUnavailableMessage,
+  onRefreshNotifications,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onSelectNotification,
   children,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -27,6 +36,15 @@ export default function AppShell({
           activePage={activePage}
           onOpenMobileMenu={() => setMobileOpen(true)}
           onNavigate={onNavigate}
+          notifications={notifications}
+          unreadCount={unreadCount}
+          notificationsLoading={notificationsLoading}
+          notificationsError={notificationsError}
+          noticeUnavailableMessage={noticeUnavailableMessage}
+          onRefreshNotifications={onRefreshNotifications}
+          onMarkNotificationRead={onMarkNotificationRead}
+          onMarkAllNotificationsRead={onMarkAllNotificationsRead}
+          onSelectNotification={onSelectNotification}
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">

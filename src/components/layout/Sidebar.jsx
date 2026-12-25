@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   FileText,
   UploadCloud,
+  SlidersHorizontal,
   Radar,
   X,
   Sparkles,
@@ -11,6 +12,7 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'notices', label: 'All Notices', icon: FileText },
   { id: 'upload', label: 'Upload Notice', icon: UploadCloud },
+  { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal },
 ];
 
 export default function Sidebar({
