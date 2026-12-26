@@ -5,8 +5,11 @@ import {
   SlidersHorizontal,
   Radar,
   X,
-  Sparkles,
+  LogOut,
+  ShieldCheck,
+  GraduationCap,
 } from 'lucide-react';
+import { canAccessPage } from '../../utils/authRoutes';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -21,8 +24,11 @@ export default function Sidebar({
   mobileOpen,
   onCloseMobile,
   noticeCount,
-  changedCount,
+  user,
+  onLogout,
 }) {
+  const visibleItems = NAV_ITEMS.filter((item) => canAccessPage(user, item.id));
+
   const handleSelect = (pageId) => {
     onNavigate(pageId);
     onCloseMobile();
@@ -30,7 +36,6 @@ export default function Sidebar({
 
   return (
     <>
-      {/* Mobile backdrop */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/70 backdrop-blur-xs lg:hidden"
@@ -75,7 +80,7 @@ export default function Sidebar({
           <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             Workspace
           </p>
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
             return (
@@ -110,23 +115,44 @@ export default function Sidebar({
           })}
         </nav>
 
-        {/* Footer Info Card */}
-        <div className="p-3">
-          <div className="rounded-xl border border-[#27272A] bg-[#18181B] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-              <Sparkles className="h-3.5 w-3.5 text-[#F97316]" />
-              <span>Change Radar Active</span>
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              {changedCount} {changedCount === 1 ? 'notice has' : 'notices have'} revision
-              updates tracked in local demo mode.
-            </p>
-            <div className="mt-3 flex items-center justify-between border-t border-[#27272A] pt-2.5 text-[11px] text-zinc-500">
-              <span>AWS CodeQuest</span>
-              <span className="font-mono text-zinc-400">v0.1.0</span>
+        {/* User Profile & Sign Out */}
+        {user && (
+          <div className="p-3">
+            <div className="rounded-xl border border-[#27272A] bg-[#18181B] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-xs font-semibold text-white">
+                  {user.full_name}
+                </p>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                    user.role === 'admin'
+                      ? 'border-[#8B5CF6]/40 bg-[#8B5CF6]/15 text-violet-300'
+                      : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                  }`}
+                >
+                  {user.role === 'admin' ? (
+                    <ShieldCheck className="h-3 w-3" />
+                  ) : (
+                    <GraduationCap className="h-3 w-3" />
+                  )}
+                  {user.role === 'admin' ? 'Admin' : 'Student'}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                {user.email}
+              </p>
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5 text-zinc-400" />
+                <span>Sign Out</span>
+              </button>
             </div>
           </div>
-        </div>
+        )}
       </aside>
     </>
   );

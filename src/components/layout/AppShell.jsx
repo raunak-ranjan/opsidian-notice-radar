@@ -6,7 +6,8 @@ export default function AppShell({
   activePage,
   onNavigate,
   noticeCount,
-  changedCount,
+  user,
+  onLogout,
   notifications,
   unreadCount,
   notificationsLoading,
@@ -28,7 +29,8 @@ export default function AppShell({
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         noticeCount={noticeCount}
-        changedCount={changedCount}
+        user={user}
+        onLogout={onLogout}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -36,6 +38,8 @@ export default function AppShell({
           activePage={activePage}
           onOpenMobileMenu={() => setMobileOpen(true)}
           onNavigate={onNavigate}
+          user={user}
+          onLogout={onLogout}
           notifications={notifications}
           unreadCount={unreadCount}
           notificationsLoading={notificationsLoading}

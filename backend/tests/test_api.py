@@ -1,8 +1,8 @@
-from fastapi.testclient import TestClient
 import fitz
 
 from app.db.database import init_db
 from app.main import create_app
+from tests.conftest import login_as_admin
 
 
 def _build_pdf(lines: list[str]) -> bytes:
@@ -22,7 +22,8 @@ def test_upload_list_get_and_delete_notice(tmp_path):
     init_db(db_file)
     app = create_app(db_path=db_file)
 
-    with TestClient(app) as client:
+    client, admin_headers = login_as_admin(app, db_file)
+    with client:
         # Initially empty
         list_resp = client.get("/api/notices")
         assert list_resp.status_code == 200
@@ -36,6 +37,7 @@ def test_upload_list_get_and_delete_notice(tmp_path):
         ])
         upload_resp = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("exam_form.pdf", pdf_bytes, "application/pdf")},
         )
         assert upload_resp.status_code == 201
@@ -56,7 +58,7 @@ def test_upload_list_get_and_delete_notice(tmp_path):
         assert get_resp.json()["id"] == notice_id
 
         # Delete by ID
-        del_resp = client.delete(f"/api/notices/{notice_id}")
+        del_resp = client.delete(f"/api/notices/{notice_id}", headers=admin_headers)
         assert del_resp.status_code == 200
         assert del_resp.json()["deleted"] is True
 
@@ -70,9 +72,11 @@ def test_upload_invalid_file_returns_400(tmp_path):
     init_db(db_file)
     app = create_app(db_path=db_file)
 
-    with TestClient(app) as client:
+    client, admin_headers = login_as_admin(app, db_file)
+    with client:
         resp = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("not_a_pdf.txt", b"plain text", "text/plain")},
         )
         assert resp.status_code == 400

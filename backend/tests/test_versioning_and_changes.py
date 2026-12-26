@@ -1,8 +1,8 @@
-from fastapi.testclient import TestClient
 import fitz
 
 from app.db.database import init_db
 from app.main import create_app
+from tests.conftest import login_as_admin
 
 
 def _build_pdf(lines: list[str]) -> bytes:
@@ -22,7 +22,8 @@ def test_initial_upload_and_high_confidence_revision_preserves_versions(tmp_path
     init_db(db_file)
     app = create_app(db_path=db_file)
 
-    with TestClient(app) as client:
+    client, admin_headers = login_as_admin(app, db_file)
+    with client:
         # 1. Initial notice upload (v1)
         pdf_v1 = _build_pdf([
             "Controller of Examinations",
@@ -34,6 +35,7 @@ def test_initial_upload_and_high_confidence_revision_preserves_versions(tmp_path
         ])
         r1 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("exam_v1.pdf", pdf_v1, "application/pdf")},
         )
         assert r1.status_code == 201
@@ -53,6 +55,7 @@ def test_initial_upload_and_high_confidence_revision_preserves_versions(tmp_path
         ])
         r2 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("exam_v2.pdf", pdf_v2, "application/pdf")},
         )
         assert r2.status_code == 201
@@ -102,7 +105,8 @@ def test_uncertain_match_requires_confirmation_and_supports_merge_or_reject(tmp_
     init_db(db_file)
     app = create_app(db_path=db_file)
 
-    with TestClient(app) as client:
+    client, admin_headers = login_as_admin(app, db_file)
+    with client:
         # Initial notice
         pdf_orig = _build_pdf([
             "Training & Placement Cell",
@@ -112,6 +116,7 @@ def test_uncertain_match_requires_confirmation_and_supports_merge_or_reject(tmp_
         ])
         r1 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("tnp_orig.pdf", pdf_orig, "application/pdf")},
         )
         assert r1.status_code == 201
@@ -126,6 +131,7 @@ def test_uncertain_match_requires_confirmation_and_supports_merge_or_reject(tmp_
         ])
         r2 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("tnp_maybe.pdf", pdf_maybe, "application/pdf")},
         )
         assert r2.status_code == 202
@@ -137,6 +143,7 @@ def test_uncertain_match_requires_confirmation_and_supports_merge_or_reject(tmp_
         # Reject match -> save as separate new notice
         reject_resp = client.post(
             "/api/notices/confirm-match",
+            headers=admin_headers,
             json={"pendingId": pending["pendingId"], "action": "create_new"},
         )
         assert reject_resp.status_code == 201
@@ -153,6 +160,7 @@ def test_uncertain_match_requires_confirmation_and_supports_merge_or_reject(tmp_
         ])
         r3 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("tnp_update.pdf", pdf_maybe_2, "application/pdf")},
         )
         assert r3.status_code == 202
@@ -160,6 +168,7 @@ def test_uncertain_match_requires_confirmation_and_supports_merge_or_reject(tmp_
 
         merge_resp = client.post(
             "/api/notices/confirm-match",
+            headers=admin_headers,
             json={
                 "pendingId": pending_2["pendingId"],
                 "action": "merge",
@@ -179,7 +188,8 @@ def test_ambiguous_date_change_marked_uncertain(tmp_path):
     init_db(db_file)
     app = create_app(db_path=db_file)
 
-    with TestClient(app) as client:
+    client, admin_headers = login_as_admin(app, db_file)
+    with client:
         pdf_1 = _build_pdf([
             "Dean of Academic Affairs",
             "Subject: Spring Semester Orientation Notice",
@@ -187,6 +197,7 @@ def test_ambiguous_date_change_marked_uncertain(tmp_path):
         ])
         r1 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("orient_v1.pdf", pdf_1, "application/pdf")},
         )
         assert r1.status_code == 201
@@ -200,6 +211,7 @@ def test_ambiguous_date_change_marked_uncertain(tmp_path):
         ])
         r2 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("orient_v2.pdf", pdf_2, "application/pdf")},
             data={"target_notice_id": nid},
         )

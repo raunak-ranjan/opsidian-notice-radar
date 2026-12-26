@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Menu, Plus, Search } from 'lucide-react';
+import { Bell, LogOut, Menu, Plus, Search } from 'lucide-react';
 import NotificationCenter from '../ui/NotificationCenter';
 
 const PAGE_TITLES = {
@@ -25,6 +25,8 @@ export default function Header({
   activePage,
   onOpenMobileMenu,
   onNavigate,
+  user,
+  onLogout,
   notifications = [],
   unreadCount = 0,
   notificationsLoading = false,
@@ -40,6 +42,8 @@ export default function Header({
 
   const meta = PAGE_TITLES[activePage] || PAGE_TITLES.dashboard;
   const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
+  const isStudent = user?.role === 'student';
+  const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
     if (!notifOpen) return undefined;
@@ -104,47 +108,50 @@ export default function Header({
           </button>
         )}
 
-        {/* Notification Bell & Centre */}
-        <div ref={bellContainerRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setNotifOpen((prev) => !prev)}
-            aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
-            aria-expanded={notifOpen}
-            aria-haspopup="dialog"
-            className={`relative rounded-lg border p-2 transition ${
-              notifOpen
-                ? 'border-[#8B5CF6]/60 bg-[#8B5CF6]/15 text-white'
-                : 'border-[#27272A] bg-[#18181B] text-zinc-300 hover:border-zinc-600 hover:text-white'
-            }`}
-          >
-            <Bell className="h-4 w-4" />
-            {unreadCount > 0 && (
-              <span
-                data-testid="unread-badge"
-                className="absolute -right-1.5 -top-1.5 flex min-w-[1.15rem] items-center justify-center rounded-full bg-[#F97316] px-1 py-0.2 font-mono text-[10px] font-bold leading-tight text-white shadow"
-              >
-                {badgeText}
-              </span>
-            )}
-          </button>
+        {/* Notification Bell & Centre (Students only) */}
+        {isStudent && (
+          <div ref={bellContainerRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((prev) => !prev)}
+              aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+              aria-expanded={notifOpen}
+              aria-haspopup="dialog"
+              className={`relative rounded-lg border p-2 transition ${
+                notifOpen
+                  ? 'border-[#8B5CF6]/60 bg-[#8B5CF6]/15 text-white'
+                  : 'border-[#27272A] bg-[#18181B] text-zinc-300 hover:border-zinc-600 hover:text-white'
+              }`}
+            >
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span
+                  data-testid="unread-badge"
+                  className="absolute -right-1.5 -top-1.5 flex min-w-[1.15rem] items-center justify-center rounded-full bg-[#F97316] px-1 py-0.2 font-mono text-[10px] font-bold leading-tight text-white shadow"
+                >
+                  {badgeText}
+                </span>
+              )}
+            </button>
 
-          <NotificationCenter
-            isOpen={notifOpen}
-            onClose={() => setNotifOpen(false)}
-            notifications={notifications}
-            unreadCount={unreadCount}
-            isLoading={notificationsLoading}
-            error={notificationsError}
-            noticeUnavailableMessage={noticeUnavailableMessage}
-            onRefresh={onRefreshNotifications}
-            onMarkRead={onMarkNotificationRead}
-            onMarkAllRead={onMarkAllNotificationsRead}
-            onSelectNotification={handleSelectNotif}
-          />
-        </div>
+            <NotificationCenter
+              isOpen={notifOpen}
+              onClose={() => setNotifOpen(false)}
+              notifications={notifications}
+              unreadCount={unreadCount}
+              isLoading={notificationsLoading}
+              error={notificationsError}
+              noticeUnavailableMessage={noticeUnavailableMessage}
+              onRefresh={onRefreshNotifications}
+              onMarkRead={onMarkNotificationRead}
+              onMarkAllRead={onMarkAllNotificationsRead}
+              onSelectNotification={handleSelectNotif}
+            />
+          </div>
+        )}
 
-        {activePage !== 'upload' && (
+        {/* Upload Notice CTA (Admins only) */}
+        {isAdmin && activePage !== 'upload' && (
           <button
             type="button"
             onClick={() => onNavigate('upload')}
@@ -154,6 +161,17 @@ export default function Header({
             <span>Upload Notice</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={onLogout}
+          aria-label="Sign out"
+          title="Sign out"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-white"
+        >
+          <LogOut className="h-3.5 w-3.5 text-zinc-400" />
+          <span className="hidden sm:inline">Sign Out</span>
+        </button>
       </div>
     </header>
   );

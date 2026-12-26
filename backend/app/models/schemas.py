@@ -1,5 +1,5 @@
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 CategoryType = Literal[
     "Academics",
@@ -213,6 +213,8 @@ class StudentPreferencesResponse(BaseModel):
 
 
 class StudentPreferencesUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     categories: list[CategoryType] = Field(
         default_factory=lambda: [
             "Academics",
@@ -228,3 +230,29 @@ class StudentPreferencesUpdateRequest(BaseModel):
     semesterKeywords: list[str] = Field(default_factory=list, max_length=25)
     importantOnly: bool = False
     inAppEnabled: bool = True
+
+
+class AuthRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str = Field(min_length=2, max_length=100)
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class AuthLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AuthUserResponse(BaseModel):
+    id: str
+    email: str
+    full_name: str
+    role: Literal["student", "admin"]
+
+
+class AuthLogoutResponse(BaseModel):
+    logged_out: bool

@@ -9,6 +9,7 @@ from app.db.database import (
     DEFAULT_DB_PATH,
     get_student_preferences,
     insert_notification,
+    list_active_student_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -191,3 +192,28 @@ def create_notifications_for_notice(
         return []
 
     return created
+
+
+def create_notifications_for_all_active_students(
+    notice: dict,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict]:
+    """Fan out deduplicated notifications to all active registered students."""
+    all_created: list[dict] = []
+    try:
+        student_ids = list_active_student_ids(db_path=db_path)
+    except Exception:
+        logger.exception(
+            "Failed to list active students for notice_id=%s",
+            notice.get("id"),
+        )
+        return []
+
+    for sid in student_ids:
+        created = create_notifications_for_notice(
+            notice,
+            student_id=sid,
+            db_path=db_path,
+        )
+        all_created.extend(created)
+    return all_created

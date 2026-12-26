@@ -6,6 +6,7 @@ import pytest
 from app.db.database import init_db
 from app.main import create_app
 from app.services.pdf_extractor import PDFValidationError, extract_text_from_pdf
+from tests.conftest import login_as_admin
 
 
 def _build_image_only_pdf(pages_lines: list[list[str]], dpi: int = 150) -> bytes:
@@ -96,11 +97,13 @@ def test_low_confidence_ocr_flagged(tmp_path):
     db_file = tmp_path / "ocr_low_conf.db"
     init_db(db_file)
     app = create_app(db_path=db_file)
+    client, admin_headers = login_as_admin(app, db_file)
 
     with patch("app.services.ocr_service.pytesseract.image_to_data", return_value=mock_data):
-        with TestClient(app) as client:
+        with client:
             resp = client.post(
                 "/api/notices/upload",
+                headers=admin_headers,
                 files={"file": ("blurry.pdf", scanned_pdf, "application/pdf")},
             )
             assert resp.status_code == 201
@@ -143,9 +146,11 @@ def test_ocr_initial_and_revised_upload_with_change_detection(tmp_path):
         ]
     ])
 
-    with TestClient(app) as client:
+    client, admin_headers = login_as_admin(app, db_file)
+    with client:
         r1 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("scan_v1.pdf", scan_v1, "application/pdf")},
         )
         assert r1.status_code == 201
@@ -156,6 +161,7 @@ def test_ocr_initial_and_revised_upload_with_change_detection(tmp_path):
 
         r2 = client.post(
             "/api/notices/upload",
+            headers=admin_headers,
             files={"file": ("scan_v2.pdf", scan_v2, "application/pdf")},
             data={"target_notice_id": nid},
         )

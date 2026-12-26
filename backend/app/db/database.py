@@ -166,6 +166,72 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS students (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'student',
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS student_sessions (
+                id TEXT PRIMARY KEY,
+                student_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_sessions_token_hash
+            ON student_sessions (token_hash)
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_sessions_student_id
+            ON student_sessions (student_id)
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
+            ON student_sessions (expires_at)
+            """
+        )
+
+        admin_count_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM students WHERE role = 'admin'"
+        ).fetchone()
+        if admin_count_row and int(admin_count_row["cnt"]) > 1:
+            raise RuntimeError(
+                "Multiple admin accounts exist in 'students'. Resolve conflicting admins manually before enforcing single-admin uniqueness."
+            )
+
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_single_admin
+            ON students(role)
+            WHERE role = 'admin'
+            """
+        )
+
         # Safe migration for Milestone 4 OCR metadata columns
         for tbl in ("notices", "notice_versions"):
             _ensure_column(tbl_conn := conn, tbl, "extraction_method", "TEXT NOT NULL DEFAULT 'pdf_text'")
@@ -781,6 +847,228 @@ def mark_all_notifications_read(
             UPDATE notifications
             SET is_read = 1, read_at = COALESCE(read_at, ?)
             WHERE student_id = ? AND is_read = 0
+            """,
+            (now_iso, student_id),
+        )
+        conn.commit()
+    return cursor.rowcount
+
+
+def _student_row_to_dict(row: sqlite3.Row, include_hash: bool = False) -> dict:
+    data = {
+        "id": row["id"],
+        "email": row["email"],
+        "fullName": row["full_name"],
+        "role": row["role"],
+        "isActive": bool(row["is_active"]),
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+    if include_hash:
+        data["passwordHash"] = row["password_hash"]
+    return data
+
+
+def create_student(
+    student_id: str,
+    email: str,
+    full_name: str,
+    password_hash: str,
+    role: str = "student",
+    is_active: bool = True,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    normalized_email = email.strip().lower()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO students (
+                id, email, full_name, password_hash, role, is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                student_id,
+                normalized_email,
+                full_name.strip(),
+                password_hash,
+                role,
+                1 if is_active else 0,
+                now_iso,
+                now_iso,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+    return _student_row_to_dict(row, include_hash=False)
+
+
+def get_student_by_email(
+    email: str,
+    include_hash: bool = False,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> Optional[dict]:
+    normalized = email.strip().lower()
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM students WHERE email = ?",
+            (normalized,),
+        ).fetchone()
+    return _student_row_to_dict(row, include_hash=include_hash) if row else None
+
+
+def get_student_by_id(
+    student_id: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> Optional[dict]:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+    return _student_row_to_dict(row, include_hash=False) if row else None
+
+
+def list_active_student_ids(db_path: Path | str = DEFAULT_DB_PATH) -> list[str]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id FROM students WHERE role = 'student' AND is_active = 1",
+        ).fetchall()
+    return [row["id"] for row in rows]
+
+
+def count_admins(db_path: Path | str = DEFAULT_DB_PATH) -> int:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM students WHERE role = 'admin'",
+        ).fetchone()
+    return int(row["cnt"]) if row else 0
+
+
+def set_student_active(
+    student_id: str,
+    is_active: bool,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> bool:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE students SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, now_iso, student_id),
+        )
+        conn.commit()
+    return cursor.rowcount > 0
+
+
+def insert_student_session(
+    session_id: str,
+    student_id: str,
+    token_hash: str,
+    expires_at: str,
+    created_at: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO student_sessions (
+                id, student_id, token_hash, expires_at, revoked_at, created_at
+            ) VALUES (?, ?, ?, ?, NULL, ?)
+            """,
+            (session_id, student_id, token_hash, expires_at, created_at),
+        )
+        conn.commit()
+    return {
+        "id": session_id,
+        "studentId": student_id,
+        "expiresAt": expires_at,
+        "revokedAt": None,
+        "createdAt": created_at,
+    }
+
+
+def get_session_with_student_by_hash(
+    token_hash: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> Optional[dict]:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                s.id AS session_id,
+                s.student_id AS session_student_id,
+                s.expires_at AS session_expires_at,
+                s.revoked_at AS session_revoked_at,
+                s.created_at AS session_created_at,
+                st.id AS st_id,
+                st.email AS st_email,
+                st.full_name AS st_full_name,
+                st.role AS st_role,
+                st.is_active AS st_is_active,
+                st.created_at AS st_created_at,
+                st.updated_at AS st_updated_at
+            FROM student_sessions s
+            JOIN students st ON st.id = s.student_id
+            WHERE s.token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+
+    if not row:
+        return None
+
+    return {
+        "session": {
+            "id": row["session_id"],
+            "studentId": row["session_student_id"],
+            "expiresAt": row["session_expires_at"],
+            "revokedAt": row["session_revoked_at"],
+            "createdAt": row["session_created_at"],
+        },
+        "student": {
+            "id": row["st_id"],
+            "email": row["st_email"],
+            "fullName": row["st_full_name"],
+            "role": row["st_role"],
+            "isActive": bool(row["st_is_active"]),
+            "createdAt": row["st_created_at"],
+            "updatedAt": row["st_updated_at"],
+        },
+    }
+
+
+def revoke_session_by_id(
+    session_id: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> bool:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE student_sessions
+            SET revoked_at = COALESCE(revoked_at, ?)
+            WHERE id = ?
+            """,
+            (now_iso, session_id),
+        )
+        conn.commit()
+    return cursor.rowcount > 0
+
+
+def revoke_all_student_sessions(
+    student_id: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE student_sessions
+            SET revoked_at = COALESCE(revoked_at, ?)
+            WHERE student_id = ? AND revoked_at IS NULL
             """,
             (now_iso, student_id),
         )

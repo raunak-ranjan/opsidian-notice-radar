@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
+import re
+import sqlite3
 from typing import Literal, Optional, Union
 import uuid
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -13,10 +15,12 @@ from app.db.database import (
     DEFAULT_DB_PATH,
     append_notice_version,
     count_unread_notifications,
+    create_student,
     delete_notice,
     get_notice_by_id,
     get_notice_version_by_number,
     get_notice_versions,
+    get_student_by_email,
     get_student_preferences,
     init_db,
     insert_notice,
@@ -29,6 +33,10 @@ from app.db.database import (
     upsert_student_preferences,
 )
 from app.models.schemas import (
+    AuthLoginRequest,
+    AuthLogoutResponse,
+    AuthRegisterRequest,
+    AuthUserResponse,
     CategoryType,
     ConfirmMatchRequest,
     DeleteResponse,
@@ -45,23 +53,44 @@ from app.models.schemas import (
 )
 from app.services.change_detector import detect_notice_changes
 from app.services.notice_analyzer import analyze_notice_text
-from app.services.notification_service import create_notifications_for_notice
+from app.services.notification_service import create_notifications_for_all_active_students
+from app.services.password_service import (
+    PasswordPolicyError,
+    hash_password,
+    verify_dummy_password,
+    verify_password,
+)
 from app.services.pdf_extractor import (
     MAX_PDF_SIZE_BYTES,
     PDFValidationError,
     extract_text_from_pdf,
 )
+from app.services.security_config import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    LoginRateLimiter,
+    SESSION_COOKIE_NAME,
+    generate_csrf_token,
+    get_security_settings,
+    validate_request_origin,
+    verify_csrf_token,
+)
+from app.services.session_service import (
+    create_session,
+    revoke_session,
+    validate_session,
+)
 from app.services.version_matcher import find_matching_notices
 
 logger = logging.getLogger(__name__)
+EMAIL_FORMAT_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _safe_generate_notifications(notice: dict, db_path) -> None:
     """Trigger notifications safely after notice persistence without failing ingestion."""
     try:
-        create_notifications_for_notice(
+        create_notifications_for_all_active_students(
             notice,
-            student_id="default-student",
             db_path=db_path,
         )
     except Exception:
@@ -102,7 +131,112 @@ def _merge_as_revision(target_id: str, analyzed: dict, db_path) -> dict:
     )
 
 
+def _set_auth_cookies(response: Response, raw_token: str, security_settings: dict) -> None:
+    session_cfg = security_settings["sessionCookie"]
+    csrf_cfg = security_settings["csrfCookie"]
+    csrf_token = generate_csrf_token()
+
+    response.set_cookie(
+        key=session_cfg["key"],
+        value=raw_token,
+        httponly=session_cfg["httponly"],
+        samesite=session_cfg["samesite"],
+        secure=session_cfg["secure"],
+        path=session_cfg["path"],
+        max_age=session_cfg["max_age"],
+    )
+    response.set_cookie(
+        key=csrf_cfg["key"],
+        value=csrf_token,
+        httponly=csrf_cfg["httponly"],
+        samesite=csrf_cfg["samesite"],
+        secure=csrf_cfg["secure"],
+        path=csrf_cfg["path"],
+        max_age=csrf_cfg["max_age"],
+    )
+
+
+def _clear_auth_cookies(response: Response, security_settings: dict) -> None:
+    session_cfg = security_settings["sessionCookie"]
+    csrf_cfg = security_settings["csrfCookie"]
+
+    response.delete_cookie(
+        key=session_cfg["key"],
+        path=session_cfg["path"],
+        httponly=session_cfg["httponly"],
+        samesite=session_cfg["samesite"],
+        secure=session_cfg["secure"],
+    )
+    response.delete_cookie(
+        key=csrf_cfg["key"],
+        path=csrf_cfg["path"],
+        httponly=csrf_cfg["httponly"],
+        samesite=csrf_cfg["samesite"],
+        secure=csrf_cfg["secure"],
+    )
+
+
+def _enforce_trusted_origin(request: Request, security_settings: dict) -> None:
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    if not validate_request_origin(
+        origin,
+        referer=referer,
+        allowed_origins=security_settings["corsOrigins"],
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Origin validation failed.",
+        )
+
+
+def _enforce_csrf_and_origin(request: Request, security_settings: dict) -> None:
+    _enforce_trusted_origin(request, security_settings)
+
+    cookie_csrf = request.cookies.get(CSRF_COOKIE_NAME)
+    header_csrf = request.headers.get(CSRF_HEADER_NAME)
+    if not verify_csrf_token(cookie_csrf, header_csrf):
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid or missing CSRF token.",
+        )
+
+
+def _to_auth_user(student: dict) -> dict:
+    return {
+        "id": student["id"],
+        "email": student["email"],
+        "full_name": student["fullName"],
+        "role": student["role"],
+    }
+
+
+def get_current_user(request: Request) -> dict:
+    """Validate nr_session cookie and return the safe authenticated user record."""
+    raw_token = request.cookies.get(SESSION_COOKIE_NAME)
+    validated = validate_session(raw_token, db_path=request.app.state.db_path)
+    if not validated:
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+    return validated["student"]
+
+
+def require_student(current_user: dict = Depends(get_current_user)) -> dict:
+    """Require an authenticated user with role 'student'."""
+    if current_user.get("role") != "student":
+        raise HTTPException(status_code=403, detail="Student access required.")
+    return current_user
+
+
+def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    """Require an authenticated user with role 'admin'."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+    return current_user
+
+
 def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
+    security_settings = get_security_settings()
+
     app = FastAPI(
         title="OPSIDIAN Notice Radar API",
         version="0.3.0",
@@ -110,13 +244,13 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.db_path = db_path
+    app.state.security_settings = security_settings
+    app.state.login_rate_limiter = LoginRateLimiter(max_attempts=5, window_seconds=60)
+    app.state.auth_ip_rate_limiter = LoginRateLimiter(max_attempts=20, window_seconds=60)
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-        ],
+        allow_origins=security_settings["corsOrigins"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -126,13 +260,117 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
     def health_check():
         return {"status": "ok", "service": "notice-radar-backend", "version": "0.3.0"}
 
+    @app.post("/api/auth/register", response_model=AuthUserResponse, status_code=201)
+    def register_student(body: AuthRegisterRequest, request: Request, response: Response):
+        _enforce_trusted_origin(request, app.state.security_settings)
+
+        client_ip = request.client.host if request.client else "unknown"
+        if not app.state.auth_ip_rate_limiter.record_attempt(client_ip, "__all__"):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many authentication attempts. Please try again later.",
+            )
+
+        normalized_email = body.email.strip().lower()
+        if not EMAIL_FORMAT_RE.match(normalized_email):
+            raise HTTPException(status_code=422, detail="Invalid email address format.")
+
+        clean_name = body.full_name.strip()
+        if len(clean_name) < 2:
+            raise HTTPException(
+                status_code=422,
+                detail="Full name must be at least 2 characters.",
+            )
+
+        try:
+            password_hash = hash_password(body.password)
+        except PasswordPolicyError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        student_id = f"STU-{uuid.uuid4().hex[:10].upper()}"
+        try:
+            student = create_student(
+                student_id=student_id,
+                email=normalized_email,
+                full_name=clean_name,
+                password_hash=password_hash,
+                role="student",
+                is_active=True,
+                db_path=app.state.db_path,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="An account with this email already exists.",
+            ) from exc
+
+        session = create_session(student["id"], db_path=app.state.db_path)
+        _set_auth_cookies(response, session["rawToken"], app.state.security_settings)
+        return _to_auth_user(student)
+
+    @app.post("/api/auth/login", response_model=AuthUserResponse)
+    def login_student(body: AuthLoginRequest, request: Request, response: Response):
+        _enforce_trusted_origin(request, app.state.security_settings)
+
+        normalized_email = body.email.strip().lower()
+        client_ip = request.client.host if request.client else "unknown"
+
+        if not app.state.auth_ip_rate_limiter.record_attempt(client_ip, "__all__"):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many login attempts. Please try again later.",
+            )
+
+        if not app.state.login_rate_limiter.record_attempt(client_ip, normalized_email):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many login attempts. Please try again later.",
+            )
+
+        student = get_student_by_email(
+            normalized_email,
+            include_hash=True,
+            db_path=app.state.db_path,
+        )
+        if not student:
+            verify_dummy_password(body.password)
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+        if not verify_password(body.password, student.get("passwordHash", "")):
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+        if not student.get("isActive"):
+            raise HTTPException(status_code=403, detail="Account is inactive.")
+
+        app.state.login_rate_limiter.reset(client_ip, normalized_email)
+        session = create_session(student["id"], db_path=app.state.db_path)
+        _set_auth_cookies(response, session["rawToken"], app.state.security_settings)
+        return _to_auth_user(student)
+
+    @app.post("/api/auth/logout", response_model=AuthLogoutResponse)
+    def logout_student(request: Request, response: Response):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
+
+        raw_token = request.cookies.get(SESSION_COOKIE_NAME)
+        if raw_token:
+            validated = validate_session(raw_token, db_path=app.state.db_path)
+            if validated:
+                revoke_session(validated["session"]["id"], db_path=app.state.db_path)
+
+        _clear_auth_cookies(response, app.state.security_settings)
+        return {"logged_out": True}
+
+    @app.get("/api/auth/me", response_model=AuthUserResponse)
+    def get_current_auth_user(current_user: dict = Depends(get_current_user)):
+        return _to_auth_user(current_user)
+
     @app.get("/api/notices", response_model=NoticeListResponse)
-    def get_all_notices():
+    def get_all_notices(_user: dict = Depends(get_current_user)):
         notices = list_notices(app.state.db_path)
         return {"notices": notices, "count": len(notices)}
 
     @app.get("/api/notices/{notice_id}", response_model=NoticeResponse)
-    def get_single_notice(notice_id: str):
+    def get_single_notice(notice_id: str, _user: dict = Depends(get_current_user)):
         notice = get_notice_by_id(notice_id, app.state.db_path)
         if not notice:
             raise HTTPException(
@@ -142,7 +380,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         return notice
 
     @app.get("/api/notices/{notice_id}/versions", response_model=NoticeVersionsResponse)
-    def get_versions_for_notice(notice_id: str):
+    def get_versions_for_notice(notice_id: str, _user: dict = Depends(get_current_user)):
         notice = get_notice_by_id(notice_id, app.state.db_path)
         if not notice:
             raise HTTPException(
@@ -162,6 +400,7 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         notice_id: str,
         from_version: Optional[int] = Query(default=None, ge=1),
         to_version: Optional[int] = Query(default=None, ge=1),
+        _user: dict = Depends(get_current_user),
     ):
         notice = get_notice_by_id(notice_id, app.state.db_path)
         if not notice:
@@ -207,13 +446,16 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         status_code=201,
     )
     async def upload_pdf_notice(
+        request: Request,
         file: UploadFile = File(...),
         title: Optional[str] = Form(default=None),
         department: Optional[str] = Form(default=None),
         category: Optional[CategoryType] = Form(default=None),
         target_notice_id: Optional[str] = Form(default=None),
         match_action: Literal["auto", "new"] = Form(default="auto"),
+        _admin: dict = Depends(require_admin),
     ):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
         file_bytes = await file.read(MAX_PDF_SIZE_BYTES + 1)
         try:
             extracted = extract_text_from_pdf(
@@ -286,7 +528,12 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         return analyzed
 
     @app.post("/api/notices/confirm-match", response_model=NoticeResponse, status_code=201)
-    def confirm_pending_match(body: ConfirmMatchRequest):
+    def confirm_pending_match(
+        body: ConfirmMatchRequest,
+        request: Request,
+        _admin: dict = Depends(require_admin),
+    ):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
         pending = pop_pending_upload(body.pendingId, app.state.db_path)
         if not pending:
             raise HTTPException(
@@ -317,15 +564,17 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
     def get_notifications(
         unread_only: bool = Query(default=False),
         limit: int = Query(default=50, ge=1, le=200),
+        current_student: dict = Depends(require_student),
     ):
+        student_id = current_student["id"]
         items = list_notifications(
-            student_id="default-student",
+            student_id=student_id,
             unread_only=unread_only,
             limit=limit,
             db_path=app.state.db_path,
         )
         unread_count = count_unread_notifications(
-            student_id="default-student",
+            student_id=student_id,
             db_path=app.state.db_path,
         )
         return {
@@ -338,10 +587,15 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         "/api/notifications/{notification_id}/read",
         response_model=NotificationReadResponse,
     )
-    def read_single_notification(notification_id: str):
+    def read_single_notification(
+        notification_id: str,
+        request: Request,
+        current_student: dict = Depends(require_student),
+    ):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
         updated = mark_notification_read(
             notification_id=notification_id,
-            student_id="default-student",
+            student_id=current_student["id"],
             db_path=app.state.db_path,
         )
         if not updated:
@@ -352,22 +606,31 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         return {"id": notification_id, "isRead": True}
 
     @app.post("/api/notifications/mark-all-read", response_model=MarkAllReadResponse)
-    def read_all_notifications():
+    def read_all_notifications(
+        request: Request,
+        current_student: dict = Depends(require_student),
+    ):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
         marked = mark_all_notifications_read(
-            student_id="default-student",
+            student_id=current_student["id"],
             db_path=app.state.db_path,
         )
         return {"markedCount": marked}
 
     @app.get("/api/preferences", response_model=StudentPreferencesResponse)
-    def read_preferences():
+    def read_preferences(current_student: dict = Depends(require_student)):
         return get_student_preferences(
-            student_id="default-student",
+            student_id=current_student["id"],
             db_path=app.state.db_path,
         )
 
     @app.put("/api/preferences", response_model=StudentPreferencesResponse)
-    def update_preferences(body: StudentPreferencesUpdateRequest):
+    def update_preferences(
+        body: StudentPreferencesUpdateRequest,
+        request: Request,
+        current_student: dict = Depends(require_student),
+    ):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
         cleaned = {
             "categories": body.categories,
             "departments": [d.strip() for d in body.departments if d.strip()],
@@ -378,12 +641,17 @@ def create_app(db_path=DEFAULT_DB_PATH) -> FastAPI:
         }
         return upsert_student_preferences(
             cleaned,
-            student_id="default-student",
+            student_id=current_student["id"],
             db_path=app.state.db_path,
         )
 
     @app.delete("/api/notices/{notice_id}", response_model=DeleteResponse)
-    def remove_notice(notice_id: str):
+    def remove_notice(
+        notice_id: str,
+        request: Request,
+        _admin: dict = Depends(require_admin),
+    ):
+        _enforce_csrf_and_origin(request, app.state.security_settings)
         deleted = delete_notice(notice_id, app.state.db_path)
         if not deleted:
             raise HTTPException(
